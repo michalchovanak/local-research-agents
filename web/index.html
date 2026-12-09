@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#f2f2f5" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#1c1c1e" media="(prefers-color-scheme: dark)">
+  <title>Local Research Agents</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="prefs.js"></script>
+</head>
+<body>
+  <!-- Line icons: 24 grid, 1.5 stroke, currentColor. Used through <use href="#i-name">. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-new" viewBox="0 0 24 24"><path d="M11 5H7.5A2.5 2.5 0 0 0 5 7.5v9A2.5 2.5 0 0 0 7.5 19h9a2.5 2.5 0 0 0 2.5-2.5V13"/><path d="M17.2 4.8a1.6 1.6 0 0 1 2.3 2.3L12 14.6l-3.2.6.6-3.2z"/></symbol>
+      <symbol id="i-library" viewBox="0 0 24 24"><rect x="4.5" y="9" width="15" height="10" rx="2.5"/><path d="M7.5 5.5h9M9.5 2.5h5"/></symbol>
+      <symbol id="i-live" viewBox="0 0 24 24"><path d="M3 12h3l2.5-6 4 12 3-9 1.5 3H21"/></symbol>
+      <symbol id="i-model" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="3"/><rect x="9.5" y="9.5" width="5" height="5" rx="1"/><path d="M9 3v3M15 3v3M9 18v3M15 18v3M3 9h3M3 15h3M18 9h3M18 15h3"/></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6"/><path d="m15 15 5 5"/></symbol>
+      <symbol id="i-quit" viewBox="0 0 24 24"><path d="M12 3.5v8"/><path d="M7 6.6a7.5 7.5 0 1 0 10 0"/></symbol>
+      <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v10"/><path d="m8 10.5 4 4 4-4"/><path d="M5 18.5h14"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="11" height="11" rx="2.5"/><path d="M15.5 8.5V7A2.5 2.5 0 0 0 13 4.5H7A2.5 2.5 0 0 0 4.5 7v6A2.5 2.5 0 0 0 7 15.5h1.5"/></symbol>
+      <symbol id="i-print" viewBox="0 0 24 24"><path d="M7 9V4.5h10V9"/><rect x="4" y="9" width="16" height="8" rx="2.5"/><path d="M7 14.5h10V20H7z"/></symbol>
+      <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4.5 7h15"/><path d="M9.5 7V4.5h5V7"/><path d="M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.4h6.4a1.5 1.5 0 0 0 1.5-1.4L17.5 7"/><path d="M10 11v5M14 11v5"/></symbol>
+      <symbol id="i-external" viewBox="0 0 24 24"><path d="M13.5 5H19v5.5"/><path d="M19 5l-8 8"/><path d="M17 14v3.5a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2H10"/></symbol>
+      <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7.5 3.5h6L19 9v10a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M13.5 3.5V9H19"/></symbol>
+      <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5"/></symbol>
+      <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
+      <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
+      <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="m5.5 12.5 4.2 4.2 8.8-9.4"/></symbol>
+      <symbol id="i-comment" viewBox="0 0 24 24"><path d="M5 5.5h14a1.5 1.5 0 0 1 1.5 1.5v8a1.5 1.5 0 0 1-1.5 1.5h-7l-4.5 3.5V16.5H5A1.5 1.5 0 0 1 3.5 15V7A1.5 1.5 0 0 1 5 5.5z"/></symbol>
+      <symbol id="i-person" viewBox="0 0 24 24"><circle cx="12" cy="8.5" r="3.5"/><path d="M5 19.5c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5"/></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M6.5 6.5l11 11M17.5 6.5l-11 11"/></symbol>
+    </defs>
+  </svg>
+
+  <a class="skip" href="#main" data-skip>Skip to content</a>
+
+  <div id="app" class="app">
+    <aside class="side" aria-label="Sidebar">
+      <div class="side-inner">
+        <a class="wordmark" href="#/new" aria-label="Local Research Agents, new research"><span class="wm-full">Local Research Agents</span><span class="wm-short" aria-hidden="true">LRA</span></a>
+        <nav class="nav" aria-label="Main">
+          <ul>
+            <li><a id="nav-new" href="#/new" title="New research"><svg class="ic" aria-hidden="true"><use href="#i-new"/></svg><span class="nav-label">New research</span></a></li>
+            <li><a id="nav-library" href="#/library" title="Library"><svg class="ic" aria-hidden="true"><use href="#i-library"/></svg><span class="nav-label">Library</span></a></li>
+            <li><a id="nav-live" href="#/live" title="Live" hidden><svg class="ic" aria-hidden="true"><use href="#i-live"/></svg><span class="nav-label">Live</span> <span id="nav-live-count" class="badge badge--orange badge--sm badge--count" hidden></span><span id="nav-live-tag" class="badge badge--blue badge--sm" hidden><i class="dot" aria-hidden="true"></i>Running</span></a></li>
+          </ul>
+        </nav>
+
+        <details id="system" class="system" open>
+          <summary><span class="sum-text">System</span><svg class="ic sum-ic" aria-hidden="true"><use href="#i-model"/></svg><span id="sys-sum-dot" class="sq sq--none sum-dot" aria-hidden="true"></span><svg class="ic chev" aria-hidden="true"><use href="#i-chev-down"/></svg></summary>
+          <div class="sys-body">
+            <div class="sys-row" role="group" aria-label="Model">
+              <svg class="ic sys-ic" aria-hidden="true"><use href="#i-model"/></svg>
+              <div class="sys-text">
+                <span class="label">Model</span>
+                <span class="sys-val"><span id="sys-model-sq" class="sq sq--none" aria-hidden="true"></span><span id="sys-model-name">Checking…</span></span>
+                <span id="sys-model-sub" class="sys-sub"></span>
+              </div>
+            </div>
+            <div class="sys-row" role="group" aria-label="Search">
+              <svg class="ic sys-ic" aria-hidden="true"><use href="#i-search"/></svg>
+              <div class="sys-text">
+                <span class="label">Search</span>
+                <span class="sys-val"><span id="sys-search-sq" class="sq sq--none" aria-hidden="true"></span><span id="sys-search-name">Checking…</span></span>
+                <span id="sys-search-sub" class="sys-sub"></span>
+              </div>
+            </div>
+            <div id="sys-controls" class="sys-controls" hidden>
+              <label class="label" for="model-select">Model to load</label>
+              <select id="model-select"></select>
+              <div class="sys-buttons">
+                <button id="model-connect" type="button" class="btn btn--primary btn--small">Connect</button>
+                <button id="model-disconnect" type="button" class="btn btn--small" hidden>Disconnect</button>
+              </div>
+            </div>
+            <p id="sys-hint" class="sys-sub" hidden></p>
+            <p id="sys-rec" class="sys-rec" hidden></p>
+            <p id="sys-error" class="sys-error" role="alert" hidden></p>
+            <button id="quit" type="button" class="btn btn--small btn--block" hidden><svg class="ic" aria-hidden="true"><use href="#i-quit"/></svg><span class="btn-label">Quit</span></button>
+          </div>
+        </details>
+      </div>
+    </aside>
+
+    <main id="main" class="main" tabindex="-1">
+      <section id="view-new" class="view" hidden></section>
+      <section id="view-library" class="view" hidden></section>
+      <section id="view-report" class="view" hidden></section>
+
+      <section id="view-live" class="view view-live" aria-labelledby="live-title" hidden>
+        <header class="live-head">
+          <div class="live-top">
+            <div class="live-title-wrap">
+              <div class="live-eyebrow"><span id="live-tag"></span><span id="live-conn" class="muted"></span></div>
+              <h1 id="live-title" class="live-title clamp-2" tabindex="-1"></h1>
+              <button id="live-expand" type="button" class="textbtn" hidden aria-expanded="false">Show full task</button>
+            </div>
+            <button id="stop" type="button" class="btn" disabled><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg><span class="btn-label">Stop</span></button>
+          </div>
+          <dl class="stats" id="stats">
+            <div class="stat"><dt>Round</dt><dd id="st-round">–</dd></div>
+            <div class="stat"><dt>Elapsed</dt><dd id="st-elapsed">–</dd></div>
+            <div class="stat"><dt>Notes</dt><dd id="st-notes">0</dd></div>
+            <div class="stat"><dt>Pages read</dt><dd id="st-pages">0</dd></div>
+            <div class="stat"><dt>Score</dt><dd id="st-score">–</dd></div>
+          </dl>
+        </header>
+
+        <div id="live-end" class="live-end" hidden></div>
+
+        <div id="attn" class="attn" role="region" aria-label="The team is waiting for you" hidden>
+          <i class="attn-dot" aria-hidden="true"></i>
+          <p id="attn-text" class="attn-text"></p>
+          <div class="attn-actions">
+            <button id="attn-answer" type="button" class="btn btn--small">Answer</button>
+            <button id="attn-start" type="button" class="btn btn--small btn--primary">Start now</button>
+          </div>
+        </div>
+
+        <div class="live-body">
+          <section class="stage-col" aria-label="Office">
+            <div class="frame">
+              <canvas id="office" role="img" aria-label="Pixel office where the agents work. Click an agent to filter the feed."></canvas>
+            </div>
+            <div class="chips" id="filters" role="group" aria-label="Filter by agent"></div>
+            <div id="questions" class="questions" hidden></div>
+          </section>
+
+          <section class="side-col" aria-label="Details">
+            <div class="tabs" role="tablist" aria-label="Panels">
+              <button role="tab" id="tab-feed" aria-controls="pane-feed" aria-selected="true" type="button">Feed</button>
+              <button role="tab" id="tab-drawer" aria-controls="pane-drawer" aria-selected="false" tabindex="-1" type="button">Drawer <span id="drawer-count" class="count">0</span></button>
+              <button role="tab" id="tab-report" aria-controls="pane-report" aria-selected="false" tabindex="-1" type="button">Report</button>
+              <button role="tab" id="tab-desk" aria-controls="pane-desk" aria-selected="false" tabindex="-1" type="button">Your desk <span id="desk-count" class="count count--attn" hidden></span></button>
+            </div>
+
+            <div id="pane-feed" role="tabpanel" aria-labelledby="tab-feed" class="pane pane-feed">
+              <div id="feed" class="feed" role="log" aria-live="off" aria-label="Activity feed" tabindex="0"></div>
+              <button id="feed-new" type="button" class="btn btn--primary btn--small feed-new" hidden><span class="btn-label">New activity</span><svg class="ic" aria-hidden="true"><use href="#i-chev-down"/></svg></button>
+            </div>
+
+            <div id="pane-drawer" role="tabpanel" aria-labelledby="tab-drawer" class="pane" hidden>
+              <div class="filterbar">
+                <label class="selgroup"><span class="label">Lens</span>
+                  <select id="f-lens"><option value="">All lenses</option></select></label>
+                <label class="selgroup"><span class="label">Verdict</span>
+                  <select id="f-verdict">
+                    <option value="">All verdicts</option>
+                    <option value="keep">Kept</option>
+                    <option value="weak">Weak</option>
+                    <option value="reject">Rejected</option>
+                    <option value="none">Not reviewed</option>
+                  </select></label>
+              </div>
+              <ul id="notes" class="notes"></ul>
+            </div>
+
+            <div id="pane-report" role="tabpanel" aria-labelledby="tab-report" class="pane" hidden>
+              <div class="report-bar"><a id="open-full" class="textlink" href="#/live">Open full view<svg class="ic" aria-hidden="true"><use href="#i-chev-right"/></svg></a></div>
+              <div id="report" class="prose prose--compact" tabindex="0"></div>
+            </div>
+
+            <div id="pane-desk" role="tabpanel" aria-labelledby="tab-desk" class="pane pane-desk" hidden></div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="panel-root"></div>
+  <div id="announce" class="sr" role="status" aria-live="polite"></div>
+
+  <dialog id="confirm" class="dialog" aria-labelledby="confirm-title">
+    <form method="dialog">
+      <h2 id="confirm-title"></h2>
+      <p id="confirm-text"></p>
+      <div class="dialog-actions">
+        <button id="confirm-cancel" type="submit" value="cancel" class="btn">Cancel</button>
+        <button id="confirm-ok" type="submit" value="ok" class="btn btn--primary">OK</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="stopped" class="stopped" role="alert" hidden>
+    <p class="wordmark wordmark--big" aria-hidden="true">Local Research Agents</p>
+    <p id="stopped-title" class="stopped-title">Stopping Local Research Agents…</p>
+    <p id="stopped-text" class="stopped-text">Finishing the current step and freeing memory.</p>
+  </div>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

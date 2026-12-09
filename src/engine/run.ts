@@ -1,0 +1,410 @@
+// The round loop. The engine drives the structure; providers (LLM or mock) fill in content.
+
+import { AGENTS } from './types.ts';
+import { namedAgents } from './config.ts';
+import type { Ctx, DepthPreset, FinishReason, Note, NoteInput, Provider, Question, ReaderResult, ToolOutcome } from './types.ts';
+import { RunAbort } from './abort.ts';
+import { DONE_SCORE, applyAcceptanceGate, coverageOf, ensureLensCoverage, finalizeNext, isUsable, rephraseForUncovered, uncoveredLenses } from './lenses.ts';
+import { appendGlossary, appendSources, cleanTerms, stripGlossaryCitations, stripSources } from './report.ts';
+import { assemble, buildDraft, isGateReason, reviseSections } from './compose.ts';
+import type { ComposeEnv } from './compose.ts';
+import { createLlmProvider } from './agents.ts';
+import { createMockProvider } from './mock.ts';
+import { mapPool, parallelism } from './parallel.ts';
+import { deriveVerdict } from './verdict.ts';
+import { probeModels, llmUrl } from './llm.ts';
+import { addNote, createRun, getRun, listNotes, readNote, readSectionCache, seedFromRun, setVerdict, writeReport, writeSectionCache } from './store.ts';
+import type { RunHandle } from './store.ts';
+import { HUMAN_ID, humanName, intakeWaitDefault } from './human.ts';
+import type { HumanView } from './human.ts';
+import { askHumanQuestions, emitCarried, emitContext, humanIntake, injectResearch, lastJudgeMissing, triageInputs } from './humanflow.ts';
+
+function clip(s: string, n: number): string {
+  const t = String(s).trim();
+  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+}
+
+class RunCtx implements Ctx {
+  handle: RunHandle;
+  task: string;
+  round = 0;
+  positions = new Map<string, string>();
+  roundNotes: string[] = [];
+  /** aborted when one lane of concurrent work fails, so its siblings stop at their next call (and in-flight requests end) */
+  private lanes = new AbortController();
+  readonly signal: AbortSignal;
+
+  constructor(handle: RunHandle) {
+    this.handle = handle;
+    this.signal = AbortSignal.any([handle.abort.signal, this.lanes.signal]);
+    this.task = handle.run.task;
+    for (const a of AGENTS) this.positions.set(a.id, `desk:${a.id}`);
+  }
+
+  cancelLanes(e: unknown): void {
+    if (!this.lanes.signal.aborted) this.lanes.abort(e instanceof RunAbort ? e : new RunAbort('error', 'Another lane of the run failed'));
+  }
+
+  checkpoint(): void {
+    const h = this.handle;
+    if (this.lanes.signal.aborted && this.lanes.signal.reason instanceof RunAbort) throw this.lanes.signal.reason;
+    if (h.stopRequested) throw new RunAbort('stopped', 'Stopped by request');
+    if (Date.now() - h.startMs > h.run.maxMinutes * 60_000) {
+      throw new RunAbort('max_time', `Time limit of ${h.run.maxMinutes} minutes reached`);
+    }
+  }
+
+  move(agent: string, to: string): void {
+    if (this.positions.get(agent) === to) return;
+    this.positions.set(agent, to);
+    this.handle.emit('agent.moved', agent, { to });
+  }
+
+  status(agent: string, text: string): void {
+    this.handle.emit('agent.status', agent, { text: clip(text.replace(/\s+/g, ' '), 80) });
+  }
+
+  say(agent: string, text: string, to = 'all'): void {
+    this.handle.emit('agent.said', agent, { text: clip(text, 900), to });
+  }
+
+  async callTool(agent: string, tool: string, callSummary: string, fn: () => Promise<ToolOutcome>): Promise<ToolOutcome> {
+    this.checkpoint();
+    if (tool === 'web_search' || tool === 'fetch_page') this.move(agent, 'internet');
+    this.handle.emit('tool.called', agent, { tool, summary: clip(callSummary, 200) });
+    let out: ToolOutcome;
+    try {
+      out = await fn();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      out = { ok: false, summary: clip(msg, 200), text: `Error: ${msg}` };
+    }
+    this.handle.emit('tool.result', agent, { tool, ok: out.ok, summary: clip(out.summary, 200) });
+    return out;
+  }
+
+  toolResult(agent: string, tool: string, ok: boolean, summary: string): void {
+    this.handle.emit('tool.result', agent, { tool, ok, summary: clip(summary, 200) });
+  }
+
+  sectionEvent(info: { heading: string; noteIds: string[]; cached: boolean }): void {
+    this.handle.emit('report.section', 'editor', { round: this.round, heading: info.heading, noteIds: info.noteIds, cached: info.cached });
+  }
+
+  sectionDone(info: { heading: string; ok: boolean }): void {
+    this.handle.emit('report.section.done', 'editor', { round: this.round, heading: info.heading, ok: info.ok });
+  }
+
+  saveNote(agent: string, n: NoteInput): Note {
+    this.move(agent, 'drawer');
+    this.handle.emit('tool.called', agent, { tool: 'save_note', summary: clip(n.title, 200) });
+    const note = addNote(this.handle, { ...n, by: agent, round: this.round });
+    this.roundNotes.push(note.noteId);
+    this.handle.emit('note.saved', agent, {
+      noteId: note.noteId,
+      title: note.title,
+      url: note.url,
+      summary: clip(note.body, 300),
+      lens: note.lens,
+      sourceType: note.sourceType,
+      published: note.published,
+      vendorClaim: !!note.vendorClaim,
+      quoteVerified: note.quoteVerified !== false,
+    });
+    this.handle.emit('tool.result', agent, { tool: 'save_note', ok: true, summary: `saved ${note.noteId}` });
+    return note;
+  }
+
+  notes(): Note[] {
+    return listNotes(this.handle.run.id);
+  }
+
+  human(): HumanView {
+    return this.handle.human.view();
+  }
+
+  usage(agent: string, u: { model: string; promptTokens?: number; completionTokens?: number; ms: number; concurrent?: number }): void {
+    if (!u.completionTokens || u.completionTokens <= 0) return;
+    // tokensPerSec is PER REQUEST (completion tokens over this request's own wall time); with parallel lanes the sum of the
+    // requests that overlapped is the combined throughput, and `concurrent` says how many shared the model while this one ran
+    const tokensPerSec = u.ms > 0 ? Math.round((u.completionTokens / (u.ms / 1000)) * 10) / 10 : 0;
+    this.handle.emit('llm.usage', agent, { model: u.model, promptTokens: u.promptTokens ?? 0, completionTokens: u.completionTokens, ms: u.ms, tokensPerSec, ...(u.concurrent && u.concurrent > 1 ? { concurrent: u.concurrent } : {}) });
+  }
+
+  sleep(ms: number): Promise<void> {
+    return new Promise((resolve) => {
+      const end = Date.now() + ms;
+      const step = () => {
+        if (this.handle.stopRequested || Date.now() >= end) return resolve();
+        setTimeout(step, Math.min(50, Math.max(1, end - Date.now())));
+      };
+      step();
+    });
+  }
+}
+
+/** Alternates the lens-ordered questions between the scouts so that each one gets a mix of lenses. */
+export function splitForScouts(questions: Question[]): [string, Question[]][] {
+  const a: Question[] = [];
+  const b: Question[] = [];
+  questions.forEach((q, i) => (i % 2 === 0 ? a : b).push(q));
+  const out: [string, Question[]][] = [['scout-a', a]];
+  if (b.length) out.push(['scout-b', b]);
+  return out;
+}
+
+async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
+  const h = ctx.handle;
+  let questions: Question[] = [];
+  const continued = !!h.run.continuedFrom;
+  let missing: string[] = continued ? lastJudgeMissing(h.run.continuedFrom!) : [];
+  const cache = readSectionCache(h.run.id);
+  for (let n = 1; n <= h.run.maxRounds; n++) {
+    const round = h.baseRound + n; // a continued run numbers its rounds on from the run it continues
+    const roundsLeft = h.run.maxRounds - n;
+    ctx.round = round;
+    ctx.roundNotes = [];
+    ctx.checkpoint();
+
+    // 0. the human: intake questions (first round of a new run), the requester's comments, a question for later rounds
+    ctx.move('editor', 'board');
+    if (n === 1 && !continued) await humanIntake(h, ctx, p);
+    await triageInputs(h, ctx, p, { at: 'planning', roundsLeft });
+    if (n > 1 || continued) await askHumanQuestions(h, ctx, p, 'round', { missing });
+
+    // 1. board
+    ctx.move('editor', 'board');
+    if (n === 1 && !continued) {
+      ctx.status('editor', 'Splitting the task into questions');
+      const raw = await p.plan(ctx);
+      questions = ensureLensCoverage(raw.map((q) => ({ text: q.text, lens: q.lens })), ctx.task);
+    } else {
+      ctx.status('editor', 'Planning the next questions');
+      const coverage = coverageOf(ctx.notes());
+      const none = uncoveredLenses(ctx.notes());
+      const raw = await p.next(ctx, { missing, coverage, previous: questions, uncovered: none });
+      const next = finalizeNext(raw.map((q) => ({ text: q.text, lens: q.lens })), { missing, coverage }, ctx.task);
+      // lenses without a single kept note: never ask the same question again
+      questions = rephraseForUncovered(next, questions, none, ctx.task);
+    }
+    // the requester's own research questions ("verify", "question"): at most 3 a round, they are never cut by the cap
+    questions = injectResearch(questions, h.human.takeResearch(3));
+    ctx.say('editor', `Questions for round ${round}:\n` + questions.map((q, i) => `${i + 1}. [${q.lens}] ${q.text}`).join('\n'));
+    h.emit('round.started', undefined, { round, questions: questions.map((q) => q.text), lenses: questions.map((q) => q.lens) });
+
+    // 2. internet
+    const assignments = splitForScouts(questions);
+    // the scouts are two lanes (WOA_PARALLEL=1: one after the other, as before); summaries come back in assignment order
+    const par = parallelism();
+    const told = new Set<string>();
+    const tell = (agent: string, summary: string) => {
+      ctx.checkpoint();
+      ctx.move(agent, 'table');
+      ctx.status(agent, 'Telling the team what I found');
+      ctx.say(agent, summary);
+      told.add(agent);
+    };
+    const summaries = await mapPool(
+      assignments,
+      par,
+      async ([agent, qs]): Promise<[string, string]> => {
+        ctx.checkpoint();
+        ctx.move(agent, 'internet');
+        ctx.status(agent, `Researching ${qs.length} question(s)`);
+        const summary = await p.scout(ctx, agent, qs);
+        if (par > 1) tell(agent, summary); // with two lanes a scout tells the team as soon as it is done, not after the other one
+        return [agent, summary];
+      },
+      (e) => ctx.cancelLanes(e),
+    );
+
+    // 3. table
+    for (const [agent, summary] of summaries) if (!told.has(agent)) tell(agent, summary);
+    ctx.checkpoint();
+    ctx.move('skeptic', 'table');
+    const fresh = ctx.notes().filter((n) => ctx.roundNotes.includes(n.noteId));
+    if (!fresh.length) {
+      ctx.status('skeptic', 'Nothing new to review');
+      ctx.say('skeptic', 'No new notes this round, nothing to review.');
+    } else {
+      ctx.status('skeptic', `Reviewing ${fresh.length} note(s)`);
+      const reviews = await p.review(ctx, fresh);
+      const lines: string[] = [];
+      const byId = new Map(fresh.map((n) => [n.noteId, n]));
+      for (const rv of reviews) {
+        const note = readNote(h.run.id, rv.noteId) ?? byId.get(rv.noteId); // re-read: the requester may have flagged it meanwhile
+        if (!note) continue;
+        const d = deriveVerdict(note, rv);
+        setVerdict(h, rv.noteId, d.verdict, d.reason, d.weakReasons);
+        h.emit('note.reviewed', 'skeptic', { noteId: rv.noteId, verdict: d.verdict, reason: clip(d.reason, 300), weakReasons: d.weakReasons });
+        lines.push(`${rv.noteId} ${d.verdict}: ${clip(d.reason, 80)}`);
+      }
+      ctx.say('skeptic', lines.join('\n'));
+    }
+
+    // 4. desk: editor (outline -> sections -> recommendation, then the engine assembles the markdown)
+    ctx.checkpoint();
+    // the requester's comments are read before the report is written
+    await triageInputs(h, ctx, p, { at: 'report', roundsLeft });
+    ctx.move('editor', 'desk:editor');
+    ctx.status('editor', 'Writing the report');
+    const usable = ctx.notes().filter(isUsable);
+    const hv = ctx.human();
+    const validIds = new Set([...ctx.notes().map((x) => x.noteId), ...hv.facts.map((f) => f.id)]);
+    const env: ComposeEnv = { ctx, p, round, cache, saveCache: () => writeSectionCache(h, cache), facts: hv.facts };
+    const doc = await buildDraft(env, usable, { missing: missing.filter((m) => !isGateReason(m)), uncovered: uncoveredLenses(ctx.notes()), assumptions: hv.assumptions.map((a) => a.assumption) });
+    const withSources = (t: string) => appendSources(t, ctx.notes(), { facts: ctx.human().facts, assumptions: ctx.human().assumptions });
+    let text = withSources(assemble(doc, validIds));
+    const rep = writeReport(h, text);
+    h.emit('report.updated', 'editor', rep);
+    ctx.say('editor', `Report version ${rep.version} is ready (${rep.chars} characters).`);
+
+    // 4b. reader: Nora reads it as a newcomer; the editor revises only the sections with unclear passages; the engine appends the glossary
+    ctx.checkpoint();
+    ctx.move('reader', 'desk:editor');
+    ctx.status('reader', 'Reading the report as a newcomer');
+    let review: ReaderResult | null = null;
+    try {
+      review = await p.read(ctx, stripSources(text));
+    } catch (e) {
+      if (e instanceof RunAbort) throw e;
+      review = null;
+      console.error('woa: reader failed:', e instanceof Error ? e.message : e);
+    }
+    if (!review) {
+      ctx.status('reader', 'Could not review the report');
+      ctx.say('reader', 'I could not review the report this round, so it goes to the judge as it is.');
+    } else {
+      const terms = cleanTerms(review.terms);
+      const unclear = review.unclear.map((u) => clip(u, 240)).slice(0, 6);
+      h.emit('report.reviewed', 'reader', { round, terms, unclear });
+      ctx.say('reader', `${terms.length} term(s) to explain, ${unclear.length} unclear passage(s).` + (unclear.length ? '\n' + unclear.map((u) => `- ${u}`).join('\n') : ''), 'editor');
+      if (unclear.length) {
+        ctx.checkpoint();
+        ctx.move('editor', 'desk:editor');
+        ctx.status('editor', 'Revising the unclear sections');
+        try {
+          const revised = await reviseSections(env, doc, unclear, usable);
+          if (revised.length) ctx.say('editor', `Revised ${revised.length} section(s): ${revised.join('; ')}.`);
+        } catch (e) {
+          if (e instanceof RunAbort) throw e;
+          console.error('woa: revision failed:', e instanceof Error ? e.message : e);
+        }
+      }
+      text = stripGlossaryCitations(appendGlossary(withSources(assemble(doc, validIds)), terms), terms);
+      const rep2 = writeReport(h, text);
+      h.emit('report.updated', 'editor', rep2);
+      ctx.say('editor', `Report version ${rep2.version} is revised (${rep2.chars} characters).`);
+    }
+    ctx.move('reader', 'desk:reader');
+
+    // 5. judge
+    ctx.checkpoint();
+    ctx.move('judge', 'desk:judge');
+    ctx.status('judge', 'Judging the report');
+    const verdict = await p.judge(ctx, stripSources(text), questions);
+    const judged = [...verdict.missing];
+    const gate = applyAcceptanceGate({ score: verdict.score, missing: verdict.missing, round, notes: ctx.notes(), report: stripSources(text), lensesCovered: verdict.lensesCovered });
+    verdict.score = gate.score;
+    verdict.missing = gate.missing;
+    let done = gate.done;
+    // the requester's comments are read after the verdict; the run cannot be accepted while they ask for more work
+    const revisionsBefore = h.human.revisions;
+    await triageInputs(h, ctx, p, { at: 'verdict', roundsLeft });
+    const owed = h.human.research.length > 0 || h.human.revisions > revisionsBefore;
+    if (done && owed && roundsLeft > 0) {
+      done = false;
+      verdict.score = Math.min(verdict.score, DONE_SCORE - 1);
+      verdict.missing = [...verdict.missing, 'Requester input: your comments add research that is not done yet'];
+    }
+    ctx.move('judge', 'board');
+    ctx.status('judge', done ? 'Report accepted' : 'Report needs more work');
+    ctx.say(
+      'judge',
+      done
+        ? `Score ${verdict.score}/10. The report is accepted.`
+        : `Score ${verdict.score}/10. Still missing:\n` + (verdict.missing.length ? verdict.missing.map((m) => `- ${m}`).join('\n') : '- (more depth)'),
+    );
+    h.emit('judge.verdict', 'judge', { round, score: verdict.score, done, missing: done ? [] : verdict.missing, lensesCovered: verdict.lensesCovered });
+    if (done) return 'done';
+    missing = judged; // the judge's own list (before the engine's gate reasons were added)
+    if (roundsLeft > 0) await askHumanQuestions(h, ctx, p, 'verdict', { missing, score: verdict.score });
+  }
+  return 'max_rounds';
+}
+
+async function execute(h: RunHandle): Promise<void> {
+  const run = h.run;
+  let provider: Provider | null = null;
+  let startupError = '';
+  if (run.mock) {
+    provider = createMockProvider();
+  } else {
+    if (!run.model) {
+      startupError = 'no model loaded';
+    } else if (!(await probeModels(5000)).reachable) {
+      startupError = `LLM unreachable at ${llmUrl()}. Start LM Studio's server or set WOA_LLM_URL.`;
+    } else {
+      provider = createLlmProvider(run.model);
+    }
+  }
+  h.emit('run.started', undefined, {
+    task: run.task,
+    maxRounds: run.maxRounds + h.baseRound, // a continued run counts its rounds on, so the total shown must too
+    maxMinutes: run.maxMinutes,
+    mock: run.mock,
+    model: run.model,
+    agents: namedAgents(AGENTS, process.env.WOA_AGENT_NAMES),
+    parallel: parallelism(),
+    human: { id: HUMAN_ID, name: humanName() },
+    ...(run.intakeWaitSec ? { intakeWaitSec: run.intakeWaitSec } : {}),
+    ...(run.continuedFrom ? { continuedFrom: run.continuedFrom } : {}),
+  });
+  if (run.continuedFrom) emitCarried(h, run.continuedFrom);
+  else emitContext(h);
+  if (!provider) {
+    h.finish('error', startupError || 'no provider');
+    return;
+  }
+  // the time limit also cancels requests that are in flight (checkpoints only run between calls)
+  const left = Math.max(0, Math.min(2 ** 31 - 1, run.maxMinutes * 60_000 - (Date.now() - h.startMs)));
+  const timer = setTimeout(() => h.abort.abort(new RunAbort('max_time', `Time limit of ${run.maxMinutes} minutes reached`)), left);
+  timer.unref();
+  try {
+    const reason = await loop(new RunCtx(h), provider);
+    h.finish(reason, reason === 'max_rounds' ? `Reached ${run.maxRounds} rounds without the judge accepting the report` : undefined);
+  } catch (e) {
+    if (e instanceof RunAbort) h.finish(e.reason, e.message);
+    else h.finish('error', e instanceof Error ? e.message : String(e));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export function startRun(o: { model?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string }): RunHandle {
+  const mock = o.mock || process.env.WOA_MOCK === '1';
+  const h = createRun({
+    task: o.task,
+    maxRounds: o.maxRounds,
+    maxMinutes: o.maxMinutes,
+    mock,
+    model: mock ? 'mock' : o.model || '',
+    depth: o.depth ?? null,
+    context: o.context ?? null,
+    intakeWaitSec: o.intakeWaitSec ?? intakeWaitDefault(o.depth ?? null),
+    continuedFrom: o.continuedFrom,
+  });
+  if (o.continuedFrom) {
+    // a continuation starts from the old drawer (notes with verdicts, flags and pins) and numbers its rounds on
+    seedFromRun(h, o.continuedFrom);
+    h.baseRound = getRun(o.continuedFrom)?.round ?? 0;
+  }
+  execute(h).catch((e) => {
+    try {
+      h.finish('error', e instanceof Error ? e.message : String(e));
+    } catch {
+      /* nothing more we can do */
+    }
+  });
+  return h;
+}

@@ -1,0 +1,208 @@
+# Local Research Agents
+
+A research team that runs on your own computer. One local model plays six roles: two scouts,
+a skeptic, an editor, a plain-language reader and a judge. They search the web, file notes with
+sources into a shared drawer and rewrite a cited report round after round until the judge accepts
+it or a limit is hit. You watch them work in a pixel office, answer their questions from your own
+desk, and read the finished report in the built-in reader.
+
+It is free, it needs no API key, and the model and your notes never leave your machine.
+Searching and reading pages does go out to the web.
+
+Status: early prototype, built and tested on one Apple-silicon Mac. See [Limits](#limits).
+
+## What you get
+
+- **A cited report.** Every claim points to a numbered source, and a "What we could not find out"
+  section says where the team came up empty.
+- **The drawer.** Every note the scouts saved, with its source, a quote and the skeptic's verdict
+  (keep, weak or reject). You can check any sentence of the report against the note behind it.
+- **A work log.** Round by round: who searched for what, which pages were read, what was kept and why.
+- **The office.** A live pixel-art view of the team. Agents walk to the drawer, wait for each other,
+  and get bored when they have nothing to do. Any finished run can be replayed.
+- **Your desk.** Give the team context before it starts (budget, region, what you already use).
+  The editor may ask you questions; if you do not answer in time, the team states its assumption
+  and carries on. You can comment on notes and continue a finished report with new instructions.
+
+## How a run works
+
+1. The editor splits your task into questions across six angles: practice, research, technology,
+   forecast, economics and risks.
+2. The scouts search, read pages and save notes. Each note needs a source and a quote.
+3. The skeptic checks every note: is it on topic, is it a duplicate, can the claim be checked?
+4. The editor outlines and writes the report section by section, citing only notes from the drawer.
+5. The reader lists terms a newcomer would not understand; they are explained at the end.
+6. The judge scores the report from 0 to 10 and lists what is missing. Below 8, the next round
+   goes after the gaps.
+
+All roles take turns on one model, so a single local model is enough. The details are in
+[docs/PROTOCOL.md](docs/PROTOCOL.md).
+
+## Requirements
+
+- **Node 24 or newer.** No dependencies and no build step.
+- **[LM Studio](https://lmstudio.ai)** with one model, or any other OpenAI-compatible server.
+- **Optional: Docker or OrbStack** for a local SearXNG search container. Without it the scouts
+  search through DuckDuckGo.
+- **Optional: macOS 13 or newer** and the Xcode Command Line Tools, for the native app.
+
+## Quick start
+
+Try it without a model first. Mock mode fakes the model and the web, so it needs neither:
+
+```bash
+git clone https://github.com/michalchovanak/local-research-agents.git
+```
+
+```bash
+cd local-research-agents
+```
+
+```bash
+npm run mock
+```
+
+Open http://localhost:4317, type a task and press Start.
+
+With a real model, start LM Studio's server (port 1234 by default), then:
+
+```bash
+npm start
+```
+
+Pick a model under **System** in the sidebar and start a run.
+
+## Which model?
+
+On a fresh install, **New research** shows a "Recommended for this Mac" card when LM Studio has no
+model yet. It reads your chip and memory and suggests one model that fits in about 70% of memory,
+so the computer stays usable. **Download** asks for confirmation (name, size, source) and then
+fetches it through LM Studio.
+
+| Memory | Suggested model |
+|---|---|
+| 8 GB | `qwen/qwen3.5-2b` |
+| 12 GB | `qwen/qwen3.5-4b` |
+| 16 GB | `qwen/qwen3.5-9b` |
+| 24 GB | `google/gemma-4-12b` |
+| 32 GB | `google/gemma-4-26b-a4b` |
+| 48 GB and more | `qwen/qwen3.6-35b-a3b` |
+
+Only `qwen3.6-35b-a3b` has been measured (about 70 tokens per second on an M5 Pro with 64 GB).
+The smaller entries are estimates from model size, and their report quality is untested. The table
+lives in `src/engine/model-catalog.ts`; its header explains how to add or correct an entry.
+
+## The macOS app
+
+`Local Research Agents.app` is a small native shell (Swift, AppKit and WKWebView) around the same
+server. It is built from `app/`, so the bundle is not in the repository.
+
+```bash
+npm run build:app
+```
+
+```bash
+npm run app
+```
+
+Keep the app inside the project folder; it finds the project from its own location.
+
+- The app starts the server, LM Studio's server and the search container, and on quit shuts down
+  only what it started itself.
+- If the server is already running (for example from `npm start`), the app attaches to it and
+  leaves it running when you quit.
+- Closing the window does not quit. Use Cmd-Q or the **Quit** button in the sidebar.
+- The build is ad-hoc signed, so the first launch needs right-click, Open, Open.
+- Log: `~/Library/Logs/local-research-agents.log`.
+
+## Search with SearXNG (optional)
+
+DuckDuckGo works out of the box but limits how fast you can search. A local
+[SearXNG](https://docs.searxng.org) container is steadier. Create `searxng/settings.yml` in the
+project folder:
+
+```yaml
+use_default_settings: true
+server:
+  secret_key: "replace-with-the-output-of-openssl-rand-hex-32"
+  limiter: false
+search:
+  formats:
+    - html
+    - json
+```
+
+Create the container once:
+
+```bash
+docker run -d --name woa-searxng -p 127.0.0.1:8899:8080 -v "$PWD/searxng:/etc/searxng" searxng/searxng:latest
+```
+
+Then tell the server to use it:
+
+```bash
+WOA_SEARCH=searxng WOA_SEARXNG_URL=http://127.0.0.1:8899 npm start
+```
+
+The app starts and stops this container but never creates it.
+
+## Settings
+
+Settings are environment variables. For the app, put them in a `woa.config` file instead: copy
+`woa.config.example` and edit it. The most useful ones:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `PORT` | `4317` | port of the local server |
+| `WOA_LLM_URL` | `http://localhost:1234/v1` | OpenAI-compatible server to use |
+| `WOA_MODEL` | none | model to load at startup |
+| `WOA_SEARCH` | `ddg` | `ddg` or `searxng` |
+| `WOA_PARALLEL` | `2` | requests sent to the model at once, 1 to 4 |
+| `WOA_INTAKE_WAIT` | `120` | seconds the team waits for your first answers, 0 to 600 |
+| `WOA_HUMAN_NAME` | `You` | the name shown on your desk |
+| `WOA_AGENT_NAMES` | Ada, Bruno, Sol, Edith, Nora, Jude | rename the team, for example `scout-a=Ada,judge=Jude` |
+
+The full list is in [docs/PROTOCOL.md](docs/PROTOCOL.md#configuration-environment). The `WOA_`
+prefix is the project's working name, "world of agents".
+
+## Limits
+
+- **It is slow.** One measured run on an M5 Pro with 64 GB and `qwen3.6-35b-a3b` took 99 minutes
+  for a 31,000-character report from 41 notes. Start it and do something else.
+- **A cloud model does this better.** In a side-by-side test on the same task, a frontier cloud
+  model finished in 12 minutes for about 3 US dollars and wrote the stronger report: a clearer
+  argument and more primary sources. This tool is for when you want it free, local and checkable.
+- **Treat the report as a draft.** A local model can misread a page or be misled by it. The notes
+  and sources are there so you can check.
+- **Sending several requests at once helps little.** On one machine it measured about 1.2 times
+  faster, not 2 times.
+- **Untested:** Linux and Windows, models other than the one above, and other OpenAI-compatible
+  servers. The office, the human-in-the-loop flow and model download were tested mostly against
+  the mock provider.
+
+## Safety
+
+- The server listens on 127.0.0.1 only.
+- The scouts have three tools: `web_search`, `fetch_page` and `save_note`. They cannot read your
+  files or reach private network addresses.
+- Text from the web is passed to the model as untrusted data, and the web client never renders it
+  as HTML.
+
+## Project layout
+
+- `src/`: the server and the research engine (TypeScript, run directly by Node)
+- `web/`: the interface and the office (plain HTML, CSS and JavaScript)
+- `app/`: the macOS shell
+- `docs/PROTOCOL.md`: the event log and the HTTP contract; the interface is only a client of that log
+- `runs/`: one folder per run with events, notes and the report (not in the repository)
+- `scripts/`: building the app, re-writing a report from saved notes, a parallelism benchmark
+
+## Tests
+
+```bash
+npm test
+```
+
+## License
+
+[MIT](LICENSE)

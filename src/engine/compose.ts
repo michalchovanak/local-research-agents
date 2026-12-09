@@ -1,0 +1,372 @@
+// Report composition: outline -> one call per section -> recommendation, with a section cache across rounds,
+// and the reader-driven revision of single sections. Pure engine logic around the provider's LLM methods.
+
+import { RunAbort } from './abort.ts';
+import { LENS_HEADINGS, LENS_IDS, shortTopic } from './lenses.ts';
+import { mapPool, parallelism } from './parallel.ts';
+import { normForQuote } from './pages.ts';
+import { excessSentences, fixCitationSpacing, normalizeCitations, numbersToDigits, overlongItems, polishText, REC_MAX_SENTENCES, sanitizeCitations, stripFences } from './report.ts';
+import type { SectionCache } from './store.ts';
+import type { Ctx, Note, OutlineInput, Provider, RawOutline } from './types.ts';
+
+export const RECOMMENDATION_HEADING = 'Recommendation';
+export const NOT_FOUND_HEADING = 'What we could not find out';
+/** the outline has at most this many sections, the "could not find out" section included */
+export const MAX_SECTIONS = 8;
+/** at most this many sections are rewritten after the reader's pass */
+export const MAX_SECTION_REVISIONS = 3;
+export const SECTION_PLACEHOLDER = 'This section could not be written in this round.';
+export const EMPTY_SECTION = 'No usable note covers this topic yet; it is not known from the sources.';
+export const NO_RECOMMENDATION = 'No recommendation could be written in this round; the sections below hold the findings.';
+
+export interface OutlineSection {
+  heading: string;
+  noteIds: string[];
+}
+export interface Outline {
+  title: string;
+  sections: OutlineSection[];
+}
+
+export interface DocSection {
+  heading: string;
+  noteIds: string[];
+  text: string;
+  /** cache = reused, llm = written this round, static = no LLM call needed, placeholder = writing failed */
+  source: 'cache' | 'llm' | 'static' | 'placeholder';
+  /** cache key; null for sections that are never cached */
+  key: string | null;
+}
+export interface Doc {
+  title: string;
+  recommendation: DocSection;
+  sections: DocSection[];
+}
+
+export interface ComposeEnv {
+  ctx: Ctx;
+  p: Provider;
+  round: number;
+  cache: SectionCache;
+  saveCache: () => void;
+  /** the requester's facts: their markers [c001] survive the passes (unknown ones are removed) */
+  facts?: { id: string }[];
+}
+
+const isNotFound = (h: string) => h.trim().toLowerCase() === NOT_FOUND_HEADING.toLowerCase();
+const cleanHeading = (h: unknown) => String(h ?? '').replace(/^[#\s]+/, '').replace(/\s+/g, ' ').trim().slice(0, 100);
+const idNum = (id: string) => Number(id.slice(1));
+const byIdAsc = (a: string, b: string) => idNum(a) - idNum(b);
+
+/** Cache key of a section: heading + sorted note ids with their verdicts. */
+export function sectionKey(heading: string, notes: Note[], instructions: string[] = []): string {
+  const ids = [...notes].sort((a, b) => byIdAsc(a.noteId, b.noteId)).map((n) => `${n.noteId}:${n.verdict ?? 'none'}${n.pinned ? '*' : ''}`);
+  return `${heading.trim().toLowerCase()}|${ids.join(',')}${instructions.length ? `|i:${hashText(instructions.join('\n'))}` : ''}`;
+}
+
+/** short stable hash (djb2) for cache keys */
+function hashText(t: string): string {
+  let h = 5381;
+  for (let i = 0; i < t.length; i++) h = ((h * 33) ^ t.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+/** One section per lens that has usable notes, in lens order (used when the editor's outline is unusable). */
+export function fallbackSections(usable: Note[]): OutlineSection[] {
+  const out: OutlineSection[] = [];
+  for (const lens of LENS_IDS) {
+    const ids = usable.filter((n) => n.lens === lens).map((n) => n.noteId);
+    if (ids.length) out.push({ heading: LENS_HEADINGS[lens], noteIds: ids });
+  }
+  const other = usable.filter((n) => !n.lens || !LENS_IDS.includes(n.lens)).map((n) => n.noteId);
+  if (other.length) out.push({ heading: 'Other findings', noteIds: other });
+  return out;
+}
+
+/**
+ * Turns the editor's raw outline into the final one: unknown or repeated note ids are dropped, headings are cleaned and
+ * deduplicated, at most MAX_SECTIONS sections, "What we could not find out" always present and last, and every usable
+ * note that is still unassigned goes to the section whose notes share its lens (else the section named after its lens,
+ * else the first section). An unusable outline falls back to one section per lens.
+ */
+export function validateOutline(raw: RawOutline | null, usable: Note[], task: string): Outline {
+  const byId = new Map(usable.map((n) => [n.noteId, n]));
+  const used = new Set<string>();
+  const seen = new Set<string>();
+  let main: OutlineSection[] = [];
+  let notFound: OutlineSection | null = null;
+  for (const s of raw && Array.isArray(raw.sections) ? raw.sections : []) {
+    const heading = isNotFound(cleanHeading(s?.heading)) ? NOT_FOUND_HEADING : cleanHeading(s?.heading);
+    if (!heading || seen.has(heading.toLowerCase())) continue;
+    seen.add(heading.toLowerCase());
+    const ids: string[] = [];
+    for (const x of Array.isArray(s.noteIds) ? s.noteIds : []) {
+      const id = String(x).toLowerCase().trim();
+      if (byId.has(id) && !used.has(id)) {
+        used.add(id);
+        ids.push(id);
+      }
+    }
+    const sec = { heading, noteIds: ids.sort(byIdAsc) };
+    if (heading === NOT_FOUND_HEADING) notFound = sec;
+    else main.push(sec);
+  }
+  if (!main.length && usable.length) {
+    main = fallbackSections(usable.filter((n) => !used.has(n.noteId)));
+    for (const s of main) for (const id of s.noteIds) used.add(id);
+  }
+  if (main.length > MAX_SECTIONS - 1) {
+    for (const s of main.slice(MAX_SECTIONS - 1)) for (const id of s.noteIds) used.delete(id);
+    main = main.slice(0, MAX_SECTIONS - 1);
+  }
+  const lensOf = (id: string) => byId.get(id)?.lens ?? null;
+  for (const n of usable) {
+    if (used.has(n.noteId)) continue;
+    const share = (s: OutlineSection) => (n.lens ? s.noteIds.filter((id) => lensOf(id) === n.lens).length : 0);
+    let best: OutlineSection | undefined;
+    for (const s of main) if (share(s) > (best ? share(best) : 0)) best = s;
+    if (!best) best = main.find((s) => n.lens && s.heading === LENS_HEADINGS[n.lens]) ?? main[0];
+    if (!best) {
+      best = { heading: (n.lens && LENS_HEADINGS[n.lens]) || 'Other findings', noteIds: [] };
+      main.push(best);
+    }
+    best.noteIds.push(n.noteId);
+    used.add(n.noteId);
+  }
+  for (const s of main) s.noteIds.sort(byIdAsc);
+  const title = cleanHeading(raw?.title) || `Report: ${shortTopic(task, 80)}`;
+  return { title, sections: [...main, notFound ?? { heading: NOT_FOUND_HEADING, noteIds: [] }] };
+}
+
+/** Judge items that are engine gate reasons, not research questions. */
+export function isGateReason(m: string): boolean {
+  return /^(Round \d+:|Only \d+ |Lens not covered|The report (draws|cites)|Support the report with more|Requester input:)/.test(m.trim());
+}
+
+/** Deterministic text for "What we could not find out" when no note is assigned to it. */
+export function notFoundText(missing: string[], uncovered: string[], assumptions: string[] = []): string {
+  const qs = missing.filter((m) => m.trim() && !isGateReason(m)).slice(0, 6);
+  const parts: string[] = [];
+  if (uncovered.length) parts.push(`No usable source has been found yet for: ${uncovered.map((l) => LENS_HEADINGS[l] ?? l).join('; ')}.`);
+  if (qs.length) parts.push('The research has not answered these questions yet:\n\n' + qs.map((q) => `- ${q.replace(/\s+/g, ' ').trim()}`).join('\n'));
+  if (assumptions.length) parts.push('We worked with these assumptions because you have not answered the questions yet:\n\n' + assumptions.map((a) => `- ${a.replace(/\s+/g, ' ').trim()}`).join('\n'));
+  if (!parts.length) parts.push('The research reported no open gaps this round. Facts that no public source states, such as prices that are not yet announced, stay unknown.');
+  return parts.join('\n\n');
+}
+
+function cleanText(raw: string): string {
+  const text = normalizeCitations(stripFences(String(raw ?? '')))
+    .split('\n')
+    .filter((l, i, a) => !(/^\s{0,3}#{1,6}\s+\S/.test(l) && a.slice(0, i).every((x) => !x.trim() || /^\s{0,3}#{1,6}\s/.test(x)))) // heading lines the model put in front
+    .join('\n')
+    .trim();
+  return fixCitationSpacing(numbersToDigits(text)); // deterministic: spelled numbers become digits in every written section, the recommendation and revisions
+}
+
+const citedIds = (t: string) => new Set([...t.matchAll(/\[(n\d{3,})\]/gi)].map((m) => m[1].toLowerCase()));
+
+/** Calls `fn` up to twice; returns the first reply that passes `ok`, or null. Aborts are never swallowed. */
+async function attempt(label: string, fn: () => Promise<string>, ok: (t: string) => boolean, post: (t: string) => string = (t) => t): Promise<string | null> {
+  for (let i = 0; i < 2; i++) {
+    try {
+      const t = post(cleanText(await fn()));
+      if (ok(t)) return t;
+    } catch (e) {
+      if (e instanceof RunAbort) throw e;
+      console.error(`woa: ${label} failed:`, e instanceof Error ? e.message : e);
+    }
+  }
+  return null;
+}
+
+/**
+ * The engine's clean-up of one written section (also applied to cached text and to revisions): sentences about missing
+ * information leave every section except "What we could not find out", attribution labels and repeats are repaired,
+ * citation spacing is fixed. When the pass would leave nothing usable, the text stays as it was.
+ */
+export function polishSection(text: string, heading: string, minLen = 20): string {
+  const out = polishText(text, { stripNotFound: !isNotFound(heading) });
+  return out.length >= minLen && /\[n\d{3,}\]/i.test(out) === /\[n\d{3,}\]/i.test(text) ? out : text;
+}
+
+async function getOutline(env: ComposeEnv, usable: Note[], input: OutlineInput): Promise<Outline> {
+  const { ctx, p } = env;
+  let raw: RawOutline | null = null;
+  if (usable.length) {
+    ctx.status('editor', 'Outlining the report');
+    for (let i = 0; i < 2 && !raw; i++) {
+      ctx.checkpoint();
+      try {
+        const r = await p.outline(ctx, usable, input);
+        if (r && Array.isArray(r.sections) && r.sections.length) raw = r;
+      } catch (e) {
+        if (e instanceof RunAbort) throw e;
+        console.error('woa: outline failed:', e instanceof Error ? e.message : e);
+      }
+    }
+  }
+  return validateOutline(raw, usable, ctx.task);
+}
+
+async function buildSection(env: ComposeEnv, o: OutlineSection, byId: Map<string, Note>, input: OutlineInput): Promise<DocSection> {
+  const sec = await writeSection(env, o, byId, input);
+  if (sec.source !== 'cache') env.ctx.sectionDone?.({ heading: o.heading, ok: sec.source !== 'placeholder' });
+  return sec;
+}
+
+async function writeSection(env: ComposeEnv, o: OutlineSection, byId: Map<string, Note>, input: OutlineInput): Promise<DocSection> {
+  const { ctx, p } = env;
+  const notes = o.noteIds.map((id) => byId.get(id)).filter((n): n is Note => !!n);
+  const nf = isNotFound(o.heading);
+  const base = { heading: o.heading, noteIds: o.noteIds };
+  if (!notes.length) {
+    ctx.sectionEvent({ ...base, cached: false });
+    return { ...base, text: nf ? notFoundText(input.missing, input.uncovered, input.assumptions ?? []) : EMPTY_SECTION, source: 'static', key: null };
+  }
+  const key = nf ? null : sectionKey(o.heading, notes, ctx.human?.()?.instructionsFor(o.heading) ?? []);
+  const hit = key ? env.cache.sections[key] : undefined;
+  if (hit && hit.text) {
+    ctx.sectionEvent({ ...base, cached: true });
+    return { ...base, text: polishSection(hit.text, o.heading), source: 'cache', key };
+  }
+  ctx.sectionEvent({ ...base, cached: false });
+  ctx.status('editor', `Writing: ${o.heading}`);
+  ctx.checkpoint();
+  const ids = new Set(notes.map((n) => n.noteId));
+  const text = await attempt(
+    `section "${o.heading}"`,
+    () => p.section(ctx, { heading: o.heading, notes, ...(nf ? { missing: input.missing.filter((m) => !isGateReason(m)), uncovered: input.uncovered, assumptions: input.assumptions ?? [] } : {}) }),
+    (t) => t.length >= 20 && [...citedIds(t)].some((id) => ids.has(id)),
+    (t) => polishSection(t, o.heading),
+  );
+  if (!text) return { ...base, text: SECTION_PLACEHOLDER, source: 'placeholder', key: null };
+  if (key) {
+    env.cache.sections[key] = { heading: o.heading, noteIds: o.noteIds, round: env.round, text };
+    env.saveCache();
+  }
+  return { ...base, text, source: 'llm', key };
+}
+
+async function buildRecommendation(env: ComposeEnv, sections: DocSection[], usable: Note[]): Promise<DocSection> {
+  const rec = await writeRecommendation(env, sections, usable);
+  env.ctx.sectionDone?.({ heading: RECOMMENDATION_HEADING, ok: rec.source !== 'placeholder' });
+  return rec;
+}
+
+async function writeRecommendation(env: ComposeEnv, sections: DocSection[], usable: Note[]): Promise<DocSection> {
+  const { ctx, p } = env;
+  const base = { heading: RECOMMENDATION_HEADING, noteIds: [] as string[], key: null };
+  const written = sections.filter((s) => (s.source === 'llm' || s.source === 'cache') && !isNotFound(s.heading));
+  ctx.sectionEvent({ heading: RECOMMENDATION_HEADING, noteIds: [], cached: false });
+  if (!written.length) {
+    return { ...base, text: usable.length ? NO_RECOMMENDATION : 'No usable notes have been collected yet, so there is no recommendation.', source: 'static' };
+  }
+  const known = new Set(usable.map((n) => n.noteId));
+  const cited = new Set([...written.flatMap((s) => [...citedIds(s.text)])].filter((id) => known.has(id)));
+  ctx.status('editor', 'Writing the recommendation');
+  ctx.checkpoint();
+  const forNotes = usable.filter((n) => cited.has(n.noteId));
+  const secs = written.map((s) => ({ heading: s.heading, text: s.text }));
+  const ok = (t: string) => t.length >= 30 && citedIds(t).size > 0;
+  const post = (t: string) => polishSection(t, RECOMMENDATION_HEADING, 30);
+  const allowed = new Set([...cited, ...(env.facts ?? []).map((f) => f.id)]); // note ids the sections cite, plus the requester's fact markers
+  let text = await attempt('recommendation', async () => sanitizeCitations(await p.recommend(ctx, secs, forNotes), allowed), ok, post);
+  // every item has at most REC_MAX_SENTENCES sentences: one shortening retry, then it stays as it is (never truncated, never looped)
+  const over = text ? overlongItems(text) : [];
+  if (text && over.length) {
+    ctx.status('editor', 'Shortening the recommendation');
+    ctx.checkpoint();
+    const first = text;
+    try {
+      const shorter = post(cleanText(sanitizeCitations(await p.recommend(ctx, secs, forNotes, { shorten: { previous: first, items: over, maxSentences: REC_MAX_SENTENCES } }), allowed)));
+      if (ok(shorter) && excessSentences(shorter) < excessSentences(first)) text = shorter;
+    } catch (e) {
+      if (e instanceof RunAbort) throw e;
+      console.error('woa: recommendation shortening failed:', e instanceof Error ? e.message : e);
+    }
+  }
+  return text ? { ...base, text, source: 'llm' } : { ...base, text: NO_RECOMMENDATION, source: 'placeholder' };
+}
+
+/** Outline, sections (cache first), recommendation. Never throws except for run aborts. */
+export async function buildDraft(env: ComposeEnv, usable: Note[], input: OutlineInput): Promise<Doc> {
+  const outline = await getOutline(env, usable, input);
+  const byId = new Map(usable.map((n) => [n.noteId, n]));
+  // sections are independent once the outline exists: a small pool writes them concurrently (WOA_PARALLEL; 1 = one by one),
+  // the result is in outline order whatever finishes first; the recommendation below still comes last
+  const sections = await mapPool(
+    outline.sections,
+    parallelism(),
+    async (o) => {
+      env.ctx.checkpoint();
+      return buildSection(env, o, byId, input);
+    },
+    (e) => env.ctx.cancelLanes?.(e),
+  );
+  const recommendation = await buildRecommendation(env, sections, usable);
+  return { title: outline.title, recommendation, sections };
+}
+
+/** Markdown of the draft: title, Recommendation first, then the sections; citations to unknown note ids are removed. */
+export function assemble(doc: Doc, valid: Set<string>): string {
+  const parts = [`# ${doc.title}`, ...[doc.recommendation, ...doc.sections].map((s) => `## ${s.heading}\n\n${s.text}`)];
+  return fixCitationSpacing(sanitizeCitations(parts.join('\n\n') + '\n', valid));
+}
+
+// ---- reader-driven revision ----
+
+const flat = (s: string) => normForQuote(s.replace(/\[[nc]\d{3,}\]/gi, ' ')).replace(/\s+/g, ' ').trim();
+
+/** The pieces of an "unclear" item to look for in the sections: its quoted parts, else the whole item; split at "...". */
+export function needlesOf(unclear: string): string[] {
+  const quoted = [...unclear.matchAll(/[“"„«]([^”"“»]{8,})[”"»]/g)].map((m) => m[1]);
+  const src = quoted.length ? quoted : [unclear];
+  return src.flatMap((q) => flat(q).split(/\s*\.\.\.\s*/)).map((x) => x.replace(/^[\s.]+|[\s.]+$/g, '')).filter((x) => x.length >= 12);
+}
+
+/** Section indices (0 = Recommendation, then the sections in order) that contain an unclear passage, with the matching items. */
+export function sectionsForUnclear(doc: Doc, unclear: string[]): Map<number, string[]> {
+  const texts = [doc.recommendation, ...doc.sections].map((s) => flat(s.text));
+  const out = new Map<number, string[]>();
+  for (const u of unclear) {
+    const needles = needlesOf(u);
+    texts.forEach((t, i) => {
+      if (needles.some((n) => t.includes(n))) out.set(i, [...(out.get(i) ?? []), u]);
+    });
+  }
+  return new Map([...out.entries()].sort((a, b) => a[0] - b[0]));
+}
+
+/**
+ * Asks the editor to rewrite ONLY the sections that contain an unclear passage (at most MAX_SECTION_REVISIONS).
+ * A reply that loses citations or most of the text is ignored. Returns the headings that were revised.
+ */
+export async function reviseSections(env: ComposeEnv, doc: Doc, unclear: string[], all: Note[]): Promise<string[]> {
+  const { ctx, p } = env;
+  const hits = [...sectionsForUnclear(doc, unclear).entries()].slice(0, MAX_SECTION_REVISIONS);
+  const known = new Set(all.map((n) => n.noteId));
+  const revised: string[] = [];
+  for (const [idx, items] of hits) {
+    const sec = idx === 0 ? doc.recommendation : doc.sections[idx - 1];
+    if (sec.source === 'placeholder' || sec.source === 'static') continue;
+    ctx.checkpoint();
+    ctx.status('editor', `Revising: ${sec.heading}`);
+    const own = idx === 0 ? [...citedIds(sec.text)] : sec.noteIds;
+    const notes = all.filter((n) => own.includes(n.noteId));
+    const before = [...citedIds(sec.text)].filter((id) => known.has(id)).length;
+    const text = await attempt(
+      `revision of "${sec.heading}"`,
+      () => p.reviseSection(ctx, { heading: sec.heading, text: sec.text, notes, unclear: items }),
+      (t) => t.length >= sec.text.length * 0.5 && [...citedIds(t)].filter((id) => known.has(id)).length >= before,
+      (t) => polishSection(t, sec.heading),
+    );
+    if (!text) continue;
+    sec.text = text;
+    revised.push(sec.heading);
+    if (sec.key && env.cache.sections[sec.key]) {
+      env.cache.sections[sec.key].text = text;
+      env.saveCache();
+    }
+  }
+  return revised;
+}

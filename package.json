@@ -1,0 +1,16 @@
+{
+  "name": "local-research-agents",
+  "version": "0.1.0",
+  "license": "MIT",
+  "repository": "github:michalchovanak/local-research-agents",
+  "type": "module",
+  "description": "A research team that runs on your own computer: one local model, six roles, cited reports.",
+  "engines": { "node": ">=24" },
+  "scripts": {
+    "start": "node src/server.ts",
+    "mock": "WOA_MOCK=1 node src/server.ts",
+    "app": "open \"Local Research Agents.app\"",
+    "build:app": "bash scripts/build-app.sh",
+    "test": "node --test"
+  }
+}

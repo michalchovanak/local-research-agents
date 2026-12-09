@@ -1,0 +1,2 @@
+{"seq":1,"ts":"2026-01-01T00:00:01.000Z","runId":"20260101-000000-abcd","type":"run.started","data":{}}
+{"seq":2,"ts":"2026-01-01T00:59:00.000Z","runId":"20260101-000000-abcd","type":"judge.verdict","agent":"judge","data":{"round":2,"score":8,"done":true,"missing":[],"lensesCovered":["practice"]}}

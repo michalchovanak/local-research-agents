@@ -1,0 +1,249 @@
+// Deterministic fake provider: no network, no model. Emits the same events as a real run.
+// WOA_MOCK_SPEED scales the pauses (default 1 = 300-900 ms per step; tests use a tiny value).
+
+import { LENS_HEADINGS, LENS_IDS, lensesCited, templateQuestion, underCovered } from './lenses.ts';
+import type { Ctx, Provider, Question, Review, SourceType } from './types.ts';
+import type { RawAsked, RawTriage } from './human.ts';
+
+// one in six mock notes comes from an aggregator, so the engine's rules produce a few weak notes among many kept ones
+const MOCK_SOURCES: SourceType[] = ['primary', 'publication', 'primary', 'publication', 'primary', 'aggregator'];
+
+function short(task: string, n = 60): string {
+  const t = task.replace(/\s+/g, ' ').trim();
+  return t.length > n ? t.slice(0, n - 1) + '…' : t;
+}
+
+/**
+ * The mock asks the requester questions only when WOA_MOCK_ASK=1 (so every other mock run behaves exactly as before):
+ * intake: budget and team size; later rounds: region; after the verdict: tools already in use. The engine drops the ones the
+ * task or the facts already answer.
+ */
+const MOCK_QUESTIONS: Record<string, RawAsked[]> = {
+  intake: [
+    { question: 'What is your monthly budget for these tools?', why: 'The budget decides which tools are even an option.', assumption: 'We assume up to 100 EUR per month.', options: ['Up to 50 EUR per month', 'Up to 100 EUR per month', 'Up to 500 EUR per month', 'No fixed budget'] },
+    { question: 'How many people will use them?', why: 'Per-seat prices change the ranking.', assumption: 'We assume a team of up to 5 people.', options: ['Just me', 'Up to 5 people', 'More than 5 people'] },
+  ],
+  round: [{ question: 'Which country or region do you sell in?', why: 'Pricing, tax and availability differ by region.', assumption: 'We assume the European Union.', options: ['European Union', 'United States', 'Worldwide'] }],
+  verdict: [{ question: 'Which tools do you already use?', why: 'Tools that fit your existing setup are cheaper to adopt.', assumption: 'We assume you use no specialised tool yet.', options: [] }],
+};
+
+export function createMockProvider(): Provider {
+  let tick = 0;
+  const pause = (ctx: Ctx) => {
+    const speed = Number(process.env.WOA_MOCK_SPEED ?? '1');
+    const ms = 300 + ((tick++ * 137) % 601);
+    return ctx.sleep(Number.isFinite(speed) ? ms * speed : ms);
+  };
+
+  return {
+    async plan(ctx) {
+      ctx.status('editor', 'Splitting the task into questions');
+      await pause(ctx);
+      const t = short(ctx.task);
+      const asks: Record<string, string> = {
+        practice: `Which leading organisations and named practitioners already work on "${t}", and what do they publish about it?`,
+        research: `Which studies or reports with numbers exist about "${t}"?`,
+        technology: `What new tools or capabilities are relevant to "${t}", and what do they do?`,
+        forecast: `What do named analysts predict for "${t}" over the next three years?`,
+        economics: `What do costs, prices and measured savings look like for "${t}"?`,
+        risks: `What failures, limits and counter-arguments are documented for "${t}"?`,
+      };
+      return LENS_IDS.map((lens) => ({ text: asks[lens], lens }));
+    },
+
+    async next(ctx, input) {
+      ctx.status('editor', 'Planning the next questions');
+      await pause(ctx);
+      const out: Question[] = underCovered(input.coverage).map((lens) => templateQuestion(lens, ctx.task));
+      input.missing.forEach((m, i) => out.push({ text: m, lens: LENS_IDS[(ctx.round + i) % LENS_IDS.length] }));
+      return out.slice(0, 6);
+    },
+
+    async scout(ctx, agent, questions) {
+      // same shape as the real harvest: 3 queries -> extra sources -> the pick -> fetch each page -> note (or a "no note" reason)
+      const count = 3;
+      const saved: string[] = [];
+      for (let k = 0; k < count; k++) {
+        const q = questions[(k + (agent === 'scout-a' ? 0 : 1)) % questions.length];
+        ctx.status(agent, `Planning searches for a ${q.lens} question`);
+        for (const [i, angle] of ['', 'report', 'interview'].entries()) {
+          const query = `${short(ctx.task, 40)} ${angle} ${k + 1}`.replace(/\s+/g, ' ').trim();
+          ctx.status(agent, `Searching: ${query}`.slice(0, 80));
+          await ctx.callTool(agent, 'web_search', query, async () => {
+            await pause(ctx);
+            return { ok: true, summary: `${5 + i} results`, text: 'mock results' };
+          });
+        }
+        if (q.lens === 'research' || q.lens === 'technology') {
+          await ctx.callTool(agent, 'web_search', `arXiv: ${short(ctx.task, 30)}`, async () => {
+            await pause(ctx);
+            return { ok: true, summary: '3 results', text: 'mock results' };
+          });
+        }
+        ctx.say(agent, `Reading 2 of 12 candidates for the ${q.lens} question:\n1. Mock source ${k + 1} (example.org)\n2. Mock source ${k + 1}b (example.net)`);
+        const url = `https://example.org/mock/r${ctx.round}-${agent}-${k + 1}`;
+        ctx.status(agent, `Reading ${url.replace('https://', '')}`.slice(0, 80));
+        await ctx.callTool(agent, 'fetch_page', url, async () => {
+          await pause(ctx);
+          return { ok: true, summary: `Mock page ${k + 1} (1200 chars)`, text: 'mock page' };
+        });
+        ctx.status(agent, 'Saving a note');
+        const note = ctx.saveNote(agent, {
+          title: `Mock finding r${ctx.round}.${agent === 'scout-a' ? 'A' : 'B'}${k + 1} (${q.lens})`,
+          url,
+          lens: q.lens,
+          sourceType: MOCK_SOURCES[(ctx.round + k + (agent === 'scout-a' ? 0 : 2)) % MOCK_SOURCES.length],
+          vendorClaim: k === 2 && agent === 'scout-b' && ctx.round === 1,
+          published: `${new Date().getFullYear()}-${String(1 + ((ctx.round + k) % 12)).padStart(2, '0')}`,
+          body:
+            `Question: ${q.text}\n\nMock summary: this source describes an aspect of "${short(ctx.task)}". ` +
+            `Key fact ${ctx.round}.${k + 1}: a plausible but fictional detail used to exercise the pipeline.`,
+        });
+        saved.push(note.noteId);
+        await pause(ctx);
+        // the second pick of the first question yields no note, with a visible reason
+        if (k === 0) {
+          const second = `https://example.net/mock/r${ctx.round}-${agent}-skip`;
+          await ctx.callTool(agent, 'fetch_page', second, async () => {
+            await pause(ctx);
+            return { ok: true, summary: 'Mock page (800 chars)', text: 'mock page' };
+          });
+          ctx.toolResult(agent, 'save_note', false, 'no note: page has nothing on the question (example.net)');
+        }
+      }
+      // one lead follow-up on a lead found on the first page of this round (one hop only): 1 search + 1 page
+      const first = ctx.notes().find((n) => n.noteId === saved[0]);
+      if (first) {
+        const lead = `Mock Institute report ${ctx.round}${agent === 'scout-a' ? 'A' : 'B'}`;
+        ctx.status(agent, `Following a lead: ${lead}`.slice(0, 80));
+        await ctx.callTool(agent, 'web_search', lead, async () => {
+          await pause(ctx);
+          return { ok: true, summary: '4 results', text: 'mock results' };
+        });
+        const url = `https://example.org/mock/lead-r${ctx.round}-${agent}`;
+        await ctx.callTool(agent, 'fetch_page', url, async () => {
+          await pause(ctx);
+          return { ok: true, summary: 'Mock lead page (900 chars)', text: 'mock page' };
+        });
+        const note = ctx.saveNote(agent, {
+          title: `Mock follow-up r${ctx.round}.${agent === 'scout-a' ? 'A' : 'B'} on ${lead}`,
+          url,
+          lens: first.lens ?? questions[0].lens,
+          sourceType: 'primary',
+          published: `${new Date().getFullYear()}-0${1 + (ctx.round % 9)}`,
+          body: `Question: ${first.lens}\n\nMock summary: the named report behind the first source of this round. Key fact ${ctx.round}.L: a plausible but fictional figure.`,
+        });
+        saved.push(note.noteId);
+        await pause(ctx);
+      }
+      return `I saved ${saved.length} notes (${saved.join(', ')}) on: ${questions.map((q) => q.text.slice(0, 50)).join(' / ')}. One page gave no note.`;
+    },
+
+    async review(ctx, notes) {
+      const out: Review[] = [];
+      const all = ctx.notes();
+      for (const n of notes) {
+        await pause(ctx);
+        const idx = all.findIndex((x) => x.noteId === n.noteId);
+        // the skeptic only answers three questions; the engine derives keep/weak/reject (the first notes: off topic at 8, duplicate at 15, no claim at 19)
+        const dup = idx === 15 ? all[0]?.noteId ?? null : null;
+        out.push({
+          noteId: n.noteId,
+          onTopic: idx !== 8,
+          duplicateOf: dup && dup !== n.noteId ? dup : null,
+          hasCheckableClaim: idx !== 19,
+          reason: idx === 8 ? 'Off topic.' : idx === 15 ? 'Repeats the first note.' : idx === 19 ? 'Nothing that can be checked.' : 'Specific and consistent with the other notes.',
+        });
+      }
+      return out;
+    },
+
+    async outline(ctx, notes, _input) {
+      ctx.status('editor', 'Outlining the report');
+      await pause(ctx);
+      return {
+        title: `Report: ${short(ctx.task, 80)}`,
+        sections: [
+          ...LENS_IDS.map((lens) => ({ heading: LENS_HEADINGS[lens], noteIds: notes.filter((n) => n.lens === lens).map((n) => n.noteId) })),
+          { heading: 'What we could not find out', noteIds: [] },
+        ],
+      };
+    },
+
+    async section(ctx, input) {
+      await pause(ctx);
+      const lines = input.notes.map((n) => `${n.title}: ${n.body.split('\n').pop()?.slice(0, 140) ?? ''} [${n.noteId}]${n.weakReasons?.length ? ` (according to the source; ${n.weakReasons.join(', ')})` : ''}`);
+      const ins = ctx.human?.().instructionsFor(input.heading) ?? [];
+      return `Mock sections list one fictional finding per note.\n\n${lines.map((l) => `- ${l}`).join('\n')}` + (ins.length ? `\n\nWriter note applied: ${ins.join('; ')} [${input.notes[0]?.noteId}]` : '');
+    },
+
+    async recommend(ctx, sections, notes) {
+      ctx.status('editor', 'Writing the recommendation');
+      await pause(ctx);
+      const ids = notes.slice(0, 3).map((n) => `[${n.noteId}]`);
+      const hv = ctx.human?.();
+      const own = hv?.facts.length ? `\n4. Given what you told us, keep the first step small ${hv.facts.slice(0, 2).map((f) => `[${f.id}]`).join(' ')}.` : '';
+      const assume = hv?.assumptions.length ? `\n5. Assuming ${hv.assumptions[0].assumption.replace(/^We assume /i, '').replace(/\.$/, '')}, check the price again before you buy.` : '';
+      return `1. Start with the finding in the first section ${ids[0] ?? ''}.\n2. Check it against a second source ${ids[1] ?? ''}.\n3. Then decide on the next step ${ids[2] ?? ''}. (${sections.length} sections read.)${own}${assume}`;
+    },
+
+    async read(ctx, _report) {
+      ctx.status('reader', 'Reading the report as a newcomer');
+      await pause(ctx);
+      return {
+        terms: [
+          { term: 'Pipeline', explanation: 'The fixed series of steps the mock team runs for every question.' },
+          { term: 'Drawer', explanation: 'The shared store where the scouts keep their notes.' },
+          { term: 'Lens', explanation: 'One angle of looking at the task, such as costs or risks.' },
+        ],
+        unclear: ['"Mock sections list one fictional finding per note."'],
+      };
+    },
+
+    async reviseSection(ctx, input) {
+      ctx.status('editor', 'Revising a section for a newcomer');
+      await pause(ctx);
+      return input.text.replace('Mock sections list one fictional finding per note.', 'In plain words: each line below is one fictional finding used to test the pipeline.');
+    },
+
+    async askHuman(ctx, input) {
+      if (process.env.WOA_MOCK_ASK !== '1') return [];
+      await pause(ctx);
+      return MOCK_QUESTIONS[input.phase] ?? [];
+    },
+
+    async triage(ctx, items) {
+      await pause(ctx);
+      // deterministic rules, in this order: revise, question, verify, context, declined; anything else is noted
+      return items.map((i): RawTriage => {
+        const t = i.text;
+        const note = /note (n\d+) "([^"]*)"/.exec(i.target);
+        if (/^(revise|rewrite|shorten|simplify)\b/i.test(t)) {
+          const sec = /^section "([^"]*)"/.exec(i.target)?.[1] ?? i.headings[0] ?? 'Recommendation';
+          return { inputId: i.id, action: 'revise', reply: `Understood, I told the writer to ${t.charAt(0).toLowerCase() + t.slice(1)}.`, instruction: t, section: sec };
+        }
+        if (/off.?topic|\bjoke\b/i.test(t)) return { inputId: i.id, action: 'declined', reply: 'This is off topic for the research, so I left it out.' };
+        if (i.tag === 'dig-deeper' || /\b(missing|what about|look into|dig)\b/i.test(t)) {
+          return { inputId: i.id, action: 'question', reply: 'Good point, I added it as a research question.', question: t || `What more can be found on ${note?.[2] ?? 'this topic'}?`, lens: 'economics' };
+        }
+        if (i.tag === 'disagree' || /\b(wrong|not true|actually|claims?)\b/i.test(t)) {
+          return { inputId: i.id, action: 'verify', reply: 'I will have the team check this claim against sources before anyone relies on it.', question: `Is it true that ${(t || note?.[2] || 'the claim').replace(/[.?!]+$/, '')}? Look for a primary source.`, lens: 'risks' };
+        }
+        if (t && /\b(we|our|my|i)\b/i.test(t)) return { inputId: i.id, action: 'context', reply: 'Thanks, I added this to what we know about you.', fact: t };
+        return { inputId: i.id, action: 'noted', reply: 'Thanks, noted.' };
+      });
+    },
+
+    async judge(ctx, report, _questions) {
+      ctx.status('judge', 'Reading the report');
+      await pause(ctx);
+      const score = ctx.round >= 3 ? 8.5 : ctx.round === 2 ? 6 : 4;
+      const missing =
+        score >= 8
+          ? []
+          : [`What evidence is still missing about "${short(ctx.task, 40)}" (round ${ctx.round})?`, `Which claims need a second source (round ${ctx.round})?`];
+      return { score, missing, lensesCovered: lensesCited(report, ctx.notes()) };
+    },
+  };
+}
+

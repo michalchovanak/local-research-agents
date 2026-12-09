@@ -1,0 +1,298 @@
+// Shared types and constants. See docs/PROTOCOL.md.
+
+import type { HumanView, RawAsked, RawTriage } from './human.ts';
+
+export type Role = 'scout' | 'skeptic' | 'editor' | 'reader' | 'judge';
+
+export interface AgentDef {
+  id: string;
+  name: string;
+  role: Role;
+  color: string;
+}
+
+export const AGENTS: AgentDef[] = [
+  { id: 'scout-a', name: 'Ada', role: 'scout', color: '#5cc8ff' },
+  { id: 'scout-b', name: 'Bruno', role: 'scout', color: '#7ee787' },
+  { id: 'skeptic', name: 'Sol', role: 'skeptic', color: '#ff7b72' },
+  { id: 'editor', name: 'Edith', role: 'editor', color: '#e3b341' },
+  { id: 'reader', name: 'Nora', role: 'reader', color: '#f778ba' },
+  { id: 'judge', name: 'Jude', role: 'judge', color: '#d2a8ff' },
+];
+
+export type EventType =
+  | 'run.started'
+  | 'round.started'
+  | 'agent.moved'
+  | 'agent.status'
+  | 'agent.said'
+  | 'tool.called'
+  | 'tool.result'
+  | 'note.saved'
+  | 'note.reviewed'
+  | 'report.updated'
+  | 'report.section'
+  | 'report.section.done'
+  | 'report.reviewed'
+  | 'judge.verdict'
+  | 'human.context'
+  | 'human.carried'
+  | 'human.asked'
+  | 'human.answered'
+  | 'human.skipped'
+  | 'human.waiting'
+  | 'human.resumed'
+  | 'human.commented'
+  | 'human.resolved'
+  | 'run.finished';
+
+export type FinishReason = 'done' | 'max_rounds' | 'max_time' | 'stopped' | 'error';
+export type Verdict = 'keep' | 'weak' | 'reject';
+
+export interface WoaEvent {
+  seq: number;
+  ts: string;
+  runId: string;
+  type: EventType;
+  agent?: string;
+  data: Record<string, unknown>;
+}
+
+export interface Run {
+  id: string;
+  task: string;
+  status: 'running' | 'finished';
+  reason: FinishReason | null;
+  startedAt: string;
+  finishedAt: string | null;
+  maxRounds: number;
+  maxMinutes: number;
+  mock: boolean;
+  model: string;
+  round: number;
+  lastScore: number | null;
+  eventCount: number;
+  /** depth preset the run was started with (quick | standard | overnight), null when none was given */
+  depth: DepthPreset | null;
+  /** the report's `# ` title; null until a report exists */
+  title: string | null;
+  noteCount: number;
+  /** notes with verdict keep or weak */
+  usableNoteCount: number;
+  /** successful fetch_page calls */
+  pagesRead: number;
+  reportChars: number;
+  /** what the requester told us at the start (additive; null/absent when nothing was given) */
+  context?: string | null;
+  /** seconds the engine waits for the answers to the intake questions (additive) */
+  intakeWaitSec?: number;
+  /** the run this one continues (additive) */
+  continuedFrom?: string;
+}
+
+export type DepthPreset = 'quick' | 'standard' | 'overnight';
+export const DEPTH_PRESETS: Record<DepthPreset, { maxRounds: number; maxMinutes: number }> = {
+  quick: { maxRounds: 2, maxMinutes: 45 },
+  standard: { maxRounds: 4, maxMinutes: 150 },
+  overnight: { maxRounds: 8, maxMinutes: 480 },
+};
+
+export type SourceType = 'primary' | 'publication' | 'aggregator' | 'other';
+export const SOURCE_TYPES: SourceType[] = ['primary', 'publication', 'aggregator', 'other'];
+
+/** A research question tagged with the lens it belongs to (see lenses.ts). */
+export interface Question {
+  text: string;
+  lens: string;
+}
+
+export interface Note {
+  noteId: string;
+  title: string;
+  url: string;
+  by: string;
+  round: number;
+  /** lens of the question the note was gathered for; null only for notes written before lenses existed */
+  lens: string | null;
+  sourceType: SourceType | null;
+  /** publication date of the source as found on the page (YYYY, YYYY-MM or YYYY-MM-DD) or null */
+  published: string | null;
+  /** true when the page's publisher sells the product whose benefits the note reports; absent/false otherwise */
+  vendorClaim?: boolean;
+  /** one sentence copied from the page, kept only when it was found in the fetched text; absent otherwise */
+  quote?: string;
+  /** false when the page reader's quote was not found in the fetched page text (and was dropped); absent in old notes */
+  quoteVerified?: boolean;
+  verdict: Verdict | null;
+  /** true after the requester tagged the note "weak-source": its verdict is at most `weak` */
+  flagged?: boolean;
+  /** true after the requester tagged the note "important": the writer prioritises it (the verdict is unchanged) */
+  pinned?: boolean;
+  /** why a `weak` verdict was given (engine-derived: "vendor claim", "aggregator", ...); absent unless weak */
+  weakReasons?: string[];
+  reason: string | null;
+  body: string;
+}
+
+// --- engine internals shared by run.ts, agents.ts and mock.ts ---
+
+export interface ToolOutcome {
+  ok: boolean;
+  /** short line for the tool.result event */
+  summary: string;
+  /** text handed back to the model (unwrapped) */
+  text: string;
+}
+
+export interface NoteInput {
+  title: string;
+  url: string;
+  body: string;
+  lens?: string;
+  sourceType?: SourceType;
+  published?: string | null;
+  vendorClaim?: boolean;
+  quote?: string;
+  quoteVerified?: boolean;
+}
+
+/** What the skeptic LLM answers per note; the engine derives the verdict (see verdict.ts). */
+export interface Review {
+  noteId: string;
+  onTopic: boolean;
+  /** id of an earlier note this one repeats, else null */
+  duplicateOf: string | null;
+  hasCheckableClaim: boolean;
+  reason: string;
+}
+
+export interface Ctx {
+  readonly task: string;
+  round: number;
+  /** throws RunAbort when a stop was requested or the time budget is spent */
+  checkpoint(): void;
+  move(agent: string, to: string): void;
+  status(agent: string, text: string): void;
+  say(agent: string, text: string, to?: string): void;
+  callTool(agent: string, tool: string, callSummary: string, fn: () => Promise<ToolOutcome>): Promise<ToolOutcome>;
+  /** emits a `tool.result` line without a matching `tool.called` (a visible reason such as "no note: ...") */
+  toolResult(agent: string, tool: string, ok: boolean, summary: string): void;
+  saveNote(agent: string, n: NoteInput): Note;
+  /** emits `report.section` (the editor starts a section; `cached` = the text is reused without an LLM call) */
+  sectionEvent(info: { heading: string; noteIds: string[]; cached: boolean }): void;
+  /** emits `report.section.done` when a section that was announced with `cached: false` is finished (`ok: false` = it became the placeholder) */
+  sectionDone?(info: { heading: string; ok: boolean }): void;
+  /** all notes of the run (with bodies) */
+  notes(): Note[];
+  sleep(ms: number): Promise<void>;
+  /** report the measurements of one LLM call (emits llm.usage when there are output tokens) */
+  usage(agent: string, u: { model: string; promptTokens?: number; completionTokens?: number; ms: number; concurrent?: number }): void;
+  /** aborts in-flight LLM requests when the run is stopped, runs out of time, or a sibling lane failed (reason: a RunAbort) */
+  readonly signal?: AbortSignal;
+  /** what the requester told us: facts, open assumptions, writing instructions (absent in read-only contexts) */
+  human?(): HumanView;
+  /** a lane of concurrent work failed: tell the other lanes to stop at once (the pool rethrows the first error) */
+  cancelLanes?(e: unknown): void;
+}
+
+export interface NextInput {
+  /** the judge's missing list (may contain items nobody can answer; the engine filters those) */
+  missing: string[];
+  /** kept (not weak, not rejected) notes per lens */
+  coverage: Record<string, number>;
+  /** the questions of the previous round */
+  previous: Question[];
+  /** lenses with no kept note at all; each needs a question phrased differently from the one asked before */
+  uncovered?: string[];
+}
+
+export interface GlossaryTerm {
+  term: string;
+  explanation: string;
+}
+
+export interface ReaderResult {
+  terms: GlossaryTerm[];
+  unclear: string[];
+}
+
+export interface OutlineInput {
+  /** the judge's missing list from the previous round */
+  missing: string[];
+  /** lenses without any usable (keep or weak) note */
+  uncovered: string[];
+  /** assumptions the team worked with because nobody answered a question (named in "What we could not find out") */
+  assumptions?: string[];
+}
+
+export interface RawOutline {
+  title: string;
+  sections: { heading: string; noteIds: string[] }[];
+}
+
+export interface SectionInput {
+  heading: string;
+  /** only the notes assigned to this section */
+  notes: Note[];
+  /** for "What we could not find out": the judge's last missing list and the lenses with no usable note */
+  missing?: string[];
+  uncovered?: string[];
+  assumptions?: string[];
+}
+
+export interface JudgeResult {
+  score: number;
+  missing: string[];
+  lensesCovered: string[];
+}
+
+/** shortening retry of the recommendation: `previous` had items (1-based `items`) with more than `maxSentences` sentences */
+export interface RecommendOpts {
+  shorten?: { previous: string; items: number[]; maxSentences: number };
+}
+
+export interface Provider {
+  /** round 1: questions tagged with lenses (the engine validates coverage afterwards) */
+  plan(ctx: Ctx): Promise<Question[]>;
+  /** later rounds: the editor writes the next questions (the engine validates afterwards) */
+  next(ctx: Ctx, input: NextInput): Promise<Question[]>;
+  /** runs the scout's tool loop; returns a short findings summary */
+  scout(ctx: Ctx, agent: string, questions: Question[]): Promise<string>;
+  review(ctx: Ctx, notes: Note[]): Promise<Review[]>;
+  /** report stage 1: title and sections (heading + note ids) chosen from the usable notes; null when the reply was unusable. The engine validates it. */
+  outline(ctx: Ctx, notes: Note[], input: OutlineInput): Promise<RawOutline | null>;
+  /** report stage 2: the body of ONE section, written from that section's notes only (no heading). May throw or return unusable text; the engine retries once. */
+  section(ctx: Ctx, input: SectionInput): Promise<string>;
+  /** report stage 3: the recommendation, written from the finished sections */
+  recommend(ctx: Ctx, sections: { heading: string; text: string }[], notes: Note[], opts?: RecommendOpts): Promise<string>;
+  /** the plain-language reader: terms a newcomer would not know and hard passages; null when the reply was unusable */
+  read(ctx: Ctx, report: string): Promise<ReaderResult | null>;
+  /** one editor revision of ONE section that contains unclear passages; returns the full revised section body */
+  reviseSection(ctx: Ctx, input: { heading: string; text: string; notes: Note[]; unclear: string[] }): Promise<string>;
+  judge(ctx: Ctx, report: string, questions: Question[]): Promise<JudgeResult>;
+  /** the editor (intake, round) or the judge (verdict) proposes questions for the requester; the engine validates them */
+  askHuman(ctx: Ctx, input: AskInput): Promise<RawAsked[]>;
+  /** the editor decides what to do with each queued comment; the engine validates and applies the effects */
+  triage(ctx: Ctx, items: TriageItem[]): Promise<RawTriage[]>;
+}
+
+export interface AskInput {
+  phase: 'intake' | 'round' | 'verdict';
+  /** how many new questions may be asked at most */
+  room: number;
+  /** every question asked so far, with its status (never repeat them) */
+  asked: { question: string; status: string; answer?: string }[];
+  /** the judge's missing list (round and verdict phases) */
+  missing?: string[];
+  score?: number;
+}
+
+export interface TriageItem {
+  id: string;
+  /** the note or section the comment points at, in words (title, url, a piece of its text) */
+  target: string;
+  tag: string | null;
+  text: string;
+  /** the headings of the report as it stands (for "revise") */
+  headings: string[];
+}

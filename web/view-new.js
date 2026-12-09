@@ -1,0 +1,293 @@
+// NEW RESEARCH: one large task field, three depth choices, one call to action, recent reports.
+import { h, icon, link, api, store, subscribe, activeRun, hasReport, runTitle, fmtDate, fmtDuration, runDuration, refreshRuns, refreshModel, headline, stateBox, DEPTHS } from './core.js';
+import { recommendationCard, cardKey, refreshHardware } from './recommend.js';
+
+let root = null;
+let form = null; // live references to form controls, survives re-renders of the recent list
+let message = '';
+let starting = false;
+let onStarted = () => {};
+
+export function initNew(el, { started }) {
+  root = el;
+  onStarted = started;
+  subscribe(() => { if (!root.hidden) update(); });
+}
+
+export function showNew() {
+  if (!form) build();
+  update();
+  refreshHardware();
+}
+
+function build() {
+  const f = {};
+  const wrap = h('div', 'page page--form');
+  const h1 = h('h1', 'ptitle', headline('New research'));
+  h1.tabIndex = -1;
+  wrap.append(h1);
+  wrap.append(h('p', 'perex', 'A team of local agents reads the web, checks its sources and writes a cited report.'));
+  const rec = h('div', 'rec-slot');
+  f.rec = rec;
+  wrap.append(rec);
+
+  const fm = h('form', 'new-form');
+  fm.noValidate = true;
+  fm.addEventListener('submit', (e) => { e.preventDefault(); start(); });
+
+  const field = h('div', 'field');
+  const lab = h('label', 'label', 'What should the team find out?');
+  lab.htmlFor = 'task';
+  const ta = h('textarea');
+  ta.id = 'task';
+  ta.rows = 5;
+  ta.maxLength = 2000;
+  ta.setAttribute('aria-describedby', 'task-help');
+  ta.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); } });
+  const help = h('p', 'help', 'A good task names the scope, a time frame and what to end with. For example: compare local and cloud LLM agents for a small studio, 2024 to 2026, and end with a recommendation.');
+  help.id = 'task-help';
+  field.append(lab, ta, help);
+  f.task = ta;
+
+  // optional context: what only the person knows. Quiet, never required.
+  const ctxField = h('div', 'field field--context');
+  const ctxLab = h('label', 'label');
+  ctxLab.htmlFor = 'context';
+  ctxLab.append('Your context ', h('span', 'label-opt', 'optional'));
+  const ctxTa = h('textarea');
+  ctxTa.id = 'context';
+  ctxTa.rows = 3;
+  ctxTa.maxLength = 2000;
+  ctxTa.placeholder = 'Anything about your situation that changes the answer: budget, team size, what you already use, region, deadline';
+  ctxTa.setAttribute('aria-describedby', 'context-help');
+  ctxTa.addEventListener('keydown', (e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); start(); } });
+  const chips = h('div', 'ctx-chips');
+  chips.setAttribute('role', 'group');
+  chips.setAttribute('aria-label', 'Starter phrases for your context');
+  for (const phrase of ['Our budget is ', 'We already use ', 'We need an answer by ']) {
+    const c = h('button', 'optchip', phrase.trim() + '…');
+    c.type = 'button';
+    c.addEventListener('click', () => {
+      const v = ctxTa.value;
+      ctxTa.value = v && !/\n$/.test(v) ? v.replace(/\s+$/, '') + '\n' + phrase : v + phrase;
+      ctxTa.focus();
+      ctxTa.setSelectionRange(ctxTa.value.length, ctxTa.value.length);
+    });
+    chips.append(c);
+  }
+  const wait = h('p', 'help ctx-wait');
+  wait.id = 'context-help';
+  const waitSel = h('select');
+  waitSel.id = 'intake';
+  waitSel.setAttribute('aria-label', 'How long the team may wait for your answers');
+  for (const [sec, label] of [[0, 'not at all'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes']]) {
+    const o = h('option', '', label);
+    o.value = String(sec);
+    if (sec === 120) o.selected = true;
+    waitSel.append(o);
+  }
+  wait.append('Before it starts, the team may ask you a few questions. It waits for you ', waitSel, ' and then carries on by itself.');
+  ctxField.append(ctxLab, ctxTa, chips, wait);
+  f.context = ctxTa;
+  f.intake = waitSel;
+
+  const depth = h('fieldset', 'depth');
+  depth.append(h('legend', 'label', 'Depth'));
+  const cards = h('div', 'depth-cards');
+  for (const [key, d] of Object.entries(DEPTHS)) {
+    const card = h('label', 'depth-card');
+    const r = h('input');
+    r.type = 'radio';
+    r.name = 'depth';
+    r.value = key;
+    r.checked = key === 'standard';
+    const body = h('span', 'depth-body');
+    body.append(
+      h('span', 'depth-name', d.label),
+      h('span', 'depth-meta', `${d.rounds} rounds`),
+      h('span', 'depth-time', d.time),
+      h('span', 'depth-note', d.note),
+    );
+    card.append(r, body, h('span', 'depth-check', ''));
+    card.lastChild.append(icon('check'));
+    cards.append(card);
+  }
+  depth.append(cards);
+  f.depth = depth;
+
+  const adv = h('details', 'advanced');
+  adv.append(h('summary', '', 'Advanced'));
+  const advBody = h('div', 'advanced-body');
+  const rounds = numField('Rounds', 'adv-rounds', 1, 50, 4);
+  const minutes = numField('Minutes', 'adv-minutes', 1, 2880, 150);
+  const mockWrap = h('label', 'check');
+  const mock = h('input');
+  mock.type = 'checkbox';
+  mock.id = 'adv-mock';
+  mock.addEventListener('change', update);
+  mockWrap.append(mock, h('span', '', 'Mock run, no model needed'));
+  advBody.append(rounds.wrap, minutes.wrap, mockWrap);
+  adv.append(advBody, h('p', 'help', 'Rounds and minutes override the depth. Leave this closed to use the depth as chosen.'));
+  f.adv = adv; f.rounds = rounds.input; f.minutes = minutes.input; f.mock = mock;
+
+  // keep rounds/minutes in step with the depth until the user types their own
+  depth.addEventListener('change', () => syncAdvanced());
+  f.syncAdvanced = syncAdvanced;
+  function syncAdvanced() {
+    const d = DEPTHS[selectedDepth()];
+    if (!f.rounds.dataset.touched) f.rounds.value = String(d.rounds);
+    if (!f.minutes.dataset.touched) f.minutes.value = String(({ quick: 45, standard: 150, overnight: 480 })[selectedDepth()]);
+  }
+  rounds.input.addEventListener('input', () => { rounds.input.dataset.touched = '1'; });
+  minutes.input.addEventListener('input', () => { minutes.input.dataset.touched = '1'; });
+
+  const actions = h('div', 'cta-row');
+  const go1 = h('button', 'btn btn--primary btn--large');
+  go1.append(h('span', 'btn-label', 'Start research'));
+  go1.type = 'submit';
+  go1.id = 'start';
+  const reason = h('p', 'cta-reason');
+  reason.id = 'start-reason';
+  go1.setAttribute('aria-describedby', 'start-reason');
+  actions.append(go1, reason);
+  f.start = go1; f.reason = reason;
+
+  const msg = h('div', 'form-error');
+  msg.setAttribute('role', 'alert');
+  msg.hidden = true;
+  f.msg = msg;
+
+  fm.append(field, ctxField, depth, adv, actions, msg);
+  wrap.append(fm);
+
+  const recent = h('section', 'recent');
+  recent.setAttribute('aria-labelledby', 'recent-title');
+  f.recent = recent;
+  wrap.append(recent);
+
+  root.replaceChildren(wrap);
+  f.h1 = h1;
+  form = f;
+}
+
+function numField(label, id, min, max, val) {
+  const wrap = h('div', 'field field--num');
+  const l = h('label', 'label', label);
+  l.htmlFor = id;
+  const input = h('input');
+  input.type = 'number';
+  input.id = id;
+  input.min = String(min);
+  input.max = String(max);
+  input.value = String(val);
+  wrap.append(l, input);
+  return { wrap, input };
+}
+
+const selectedDepth = () => (form.depth.querySelector('input:checked') || {}).value || 'standard';
+
+function modelReady() {
+  if (form.mock.checked) return { ok: true };
+  const cfg = store.config;
+  const m = store.modelState;
+  if (cfg && cfg.mockForced) return { ok: true };
+  if (m && m.lmsAvailable) {
+    if (m.busy) return { ok: false, why: 'The model is loading. This can take a minute.' };
+    return (m.loaded || []).length ? { ok: true } : { ok: false, why: 'Connect a model first' };
+  }
+  if (cfg && cfg.llmReachable === false) return { ok: false, why: 'Connect a model first' };
+  return { ok: true };
+}
+
+function update() {
+  if (!form) return;
+  const act = activeRun();
+  const ready = modelReady();
+  let why = '';
+  if (act || store.live.status === 'running') why = 'A run is active.';
+  else if (!ready.ok) why = ready.why;
+  form.start.disabled = !!why || starting;
+  form.reason.replaceChildren();
+  if (why) {
+    form.reason.append(why);
+    if (act || store.live.status === 'running') { form.reason.append(' '); form.reason.append(link('Open live view', '#/live', 'textlink')); }
+  }
+  form.msg.hidden = !message;
+  if (form.msg.dataset.shown !== message) {
+    form.msg.dataset.shown = message;
+    form.msg.replaceChildren(h('span', '', message));
+  }
+  form.syncAdvanced();
+  const ck = cardKey();
+  if (form.rec.dataset.key !== ck) {
+    form.rec.dataset.key = ck;
+    const card = recommendationCard();
+    const focused = form.rec.contains(document.activeElement) ? document.activeElement : null;
+    const idx = focused ? [...form.rec.querySelectorAll('button')].indexOf(focused) : -1;
+    form.rec.replaceChildren(...(card ? [card] : []));
+    if (idx >= 0) { const bs = form.rec.querySelectorAll('button'); (bs[idx] || bs[0] || form.h1).focus(); }
+  }
+  renderRecent();
+}
+
+function renderRecent() {
+  const box = form.recent;
+  const frag = document.createDocumentFragment();
+  const head = h('div', 'section-head');
+  const t = h('h2', 'section-title', 'Recent reports');
+  t.id = 'recent-title';
+  head.append(t);
+  frag.append(head);
+  if (!store.runsLoaded) frag.append(h('p', 'muted', 'Loading…'));
+  else if (store.runsError) frag.append(stateBox('error', store.runsError, { label: 'Retry', onClick: refreshRuns }));
+  else {
+    const list = store.runs.filter((r) => r.status === 'finished' && hasReport(r)).slice(0, 3);
+    if (!list.length) frag.append(h('p', 'muted', 'No reports yet. Your first one will show up here.'));
+    else {
+      const ul = h('ul', 'recent-list');
+      for (const r of list) {
+        const li = h('li');
+        const a = h('a', 'recent-row');
+        a.href = '#/report/' + encodeURIComponent(r.id);
+        const meta = [fmtDate(r.startedAt), fmtDuration(runDuration(r)), r.lastScore != null ? `Score ${r.lastScore}/10` : ''].filter((x) => x && x !== '–');
+        a.append(h('span', 'recent-title clamp-2', runTitle(r)), h('span', 'recent-meta', meta.join(' · ')), icon('chev-right', 'recent-go'));
+        li.append(a);
+        ul.append(li);
+      }
+      frag.append(ul);
+      head.append(link('All reports', '#/library', 'textlink', 'chev-right', true));
+    }
+  }
+  box.replaceChildren(frag);
+}
+
+async function start() {
+  if (form.start.disabled) return;
+  const task = form.task.value.trim();
+  if (!task) { message = 'Describe what the team should find out first.'; update(); form.task.focus(); return; }
+  const body = { task, depth: selectedDepth() };
+  const context = form.context.value.trim();
+  if (context) body.context = context;
+  body.intakeWaitSec = Math.max(0, Math.min(600, parseInt(form.intake.value, 10) || 0));
+  if (form.adv.open) {
+    body.maxRounds = Math.max(1, parseInt(form.rounds.value, 10) || DEPTHS[body.depth].rounds);
+    body.maxMinutes = Math.max(1, parseInt(form.minutes.value, 10) || 150);
+    if (form.mock.checked) body.mock = true;
+  }
+  starting = true;
+  message = '';
+  update();
+  try {
+    const run = await (await api('/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+    await refreshRuns();
+    form.task.value = '';
+    form.context.value = '';
+    starting = false;
+    onStarted(run.id);
+  } catch (e) {
+    starting = false;
+    message = 'Could not start: ' + e.message + (/no model/i.test(e.message) ? '. Connect a model in the sidebar, or use a mock run under Advanced.' : '');
+    refreshModel();
+    update();
+  }
+}
