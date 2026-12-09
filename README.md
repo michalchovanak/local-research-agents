@@ -1,13 +1,35 @@
 # Local Research Agents
 
-A research team that runs on your own computer. One local model plays six roles: two scouts,
-a skeptic, an editor, a plain-language reader and a judge. They search the web, file notes with
-sources into a shared drawer and rewrite a cited report round after round until the judge accepts
-it or a limit is hit. You watch them work in a pixel office, answer their questions from your own
-desk, and read the finished report in the built-in reader.
+**Research agents that keep you in the process.**
+
+Most AI tools try to take the person out of the process, and it keeps not working. The tool does
+not know your budget, your constraints or what you have already tried, so it confidently answers
+a question you did not quite ask. So why not build tools that involve the person more?
+
+This one does. It is a research team that runs on your own computer, and you have a desk in its
+office. You tell the team what it cannot know, it asks you when the answer would change the
+result, and you can check and steer its work while it happens.
+
+One local model plays six roles: two scouts, a skeptic, an editor, a plain-language reader and a
+judge. They search the web, file notes with sources into a shared drawer and rewrite a cited
+report round after round until the judge accepts it or a limit is hit.
 
 It is free, it needs no API key, and the model and your notes never leave your machine.
 Searching and reading pages does go out to the web.
+
+## You are part of the team
+
+- **Before the run:** add your context, such as budget, region, team size or the tools you
+  already use. The team treats it as fact and marks it in the report as coming from you.
+- **At the start:** the editor may ask a few questions whose answers would change the result,
+  each with the reason it matters and suggested answers you can pick with one click.
+- **If you are away:** nothing waits for you for long. The team writes down the assumption it
+  made instead, and the report lists every assumption so you can see what to correct.
+- **During the run:** open any note and mark it as wrong, important or worth following up.
+  The editor decides what that changes, and it can send the team into another round.
+- **After the run:** continue a finished report with new instructions instead of starting over.
+- **Always:** every sentence in the report points to a note, and every note to its source, so
+  you can check the team instead of trusting it.
 
 Status: early prototype, built and tested on one Apple-silicon Mac. See [Limits](#limits).
 
@@ -20,9 +42,8 @@ Status: early prototype, built and tested on one Apple-silicon Mac. See [Limits]
 - **A work log.** Round by round: who searched for what, which pages were read, what was kept and why.
 - **The office.** A live pixel-art view of the team. Agents walk to the drawer, wait for each other,
   and get bored when they have nothing to do. Any finished run can be replayed.
-- **Your desk.** Give the team context before it starts (budget, region, what you already use).
-  The editor may ask you questions; if you do not answer in time, the team states its assumption
-  and carries on. You can comment on notes and continue a finished report with new instructions.
+- **Your desk.** One place for the team's questions, your answers, the assumptions it made and
+  everything you told it.
 
 ## How a run works
 
@@ -167,18 +188,16 @@ prefix is the project's working name, "world of agents".
 
 ## Limits
 
-- **It is slow.** One measured run on an M5 Pro with 64 GB and `qwen3.6-35b-a3b` took 99 minutes
-  for a 31,000-character report from 41 notes. Start it and do something else.
-- **A cloud model does this better.** In a side-by-side test on the same task, a frontier cloud
-  model finished in 12 minutes for about 3 US dollars and wrote the stronger report: a clearer
-  argument and more primary sources. This tool is for when you want it free, local and checkable.
+- **It takes its time.** A thorough run on an M5 Pro with 64 GB and `qwen3.6-35b-a3b` took about
+  an hour and a half. Start it, answer its questions and do something else.
+- **A local model is not a frontier model.** Large cloud models are faster and reason better on
+  their own. This tool makes up ground differently: it is free, it stays on your machine, you can
+  check every claim, and it uses what you know.
 - **Treat the report as a draft.** A local model can misread a page or be misled by it. The notes
   and sources are there so you can check.
-- **Sending several requests at once helps little.** On one machine it measured about 1.2 times
-  faster, not 2 times.
-- **Untested:** Linux and Windows, models other than the one above, and other OpenAI-compatible
-  servers. The office, the human-in-the-loop flow and model download were tested mostly against
-  the mock provider.
+- **Still early.** It has been run on macOS with one model. Linux, Windows, other models and
+  other OpenAI-compatible servers are untested, and the questions-and-answers flow has so far
+  been exercised mostly with the built-in mock provider.
 
 ## Safety
 
