@@ -14,8 +14,24 @@ One local model plays six roles: two scouts, a skeptic, an editor, a plain-langu
 judge. They search the web, file notes with sources into a shared drawer and rewrite a cited
 report round after round until the judge accepts it or a limit is hit.
 
-It is free, it needs no API key, and the model and your notes never leave your machine.
+By default it is free, it needs no API key, and the model and your notes never leave your machine.
 Searching and reading pages does go out to the web.
+
+Cloud models are optional. If you want a faster or stronger model you can pick OpenAI, Gemini or
+Claude in Settings > Model and paste your own API key. Nothing changes until you
+do. What leaves your machine depends on the mode:
+
+- **On this computer (default):** the model, your task and your notes stay here. Only search
+  queries and page requests go to the web.
+- **A cloud provider:** your task, your context, the pages the team reads and its notes are sent
+  to that provider with each request, and usage is billed to your key. The app asks you once per
+  provider before the first run. Search and page requests still go to the web as before.
+
+Keys are read from `OPENAI_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) and `ANTHROPIC_API_KEY`
+if set. Keys you paste into the page are kept in the macOS Keychain, or in a private file
+(`~/.config/local-research-agents/keys.json`, readable only by you) on other systems. A key is
+never shown again, and never written to a report, note or log. The app shows token counts for each
+run but no prices.
 
 ## You are part of the team
 
@@ -42,6 +58,8 @@ Status: early prototype, built and tested on one Apple-silicon Mac. See [Limits]
 - **A work log.** Round by round: who searched for what, which pages were read, what was kept and why.
 - **The office.** A live pixel-art view of the team. Agents walk to the drawer, wait for each other,
   and get bored when they have nothing to do. Any finished run can be replayed.
+- **Your own notes.** Select text in a finished report to highlight it or to write a note on it. They
+  are kept next to the report and can be exported as Markdown.
 - **Your desk.** One place for the team's questions, your answers, the assumptions it made and
   everything you told it.
 
@@ -50,8 +68,12 @@ Status: early prototype, built and tested on one Apple-silicon Mac. See [Limits]
 1. The editor splits your task into questions across six angles: practice, research, technology,
    forecast, economics and risks.
 2. The scouts search, read pages and save notes. Each note needs a source and a quote.
+   After its questions each scout may ask up to two follow-up questions about something one of its
+   own notes revealed, and researches them in the same round.
 3. The skeptic checks every note: is it on topic, is it a duplicate, can the claim be checked?
 4. The editor outlines and writes the report section by section, citing only notes from the drawer.
+   Sentences that repeat an earlier section are removed. Then the skeptic looks for good notes the
+   draft left out (a new fact, a contradiction) and the editor works up to three of them in.
 5. The reader lists terms a newcomer would not understand; they are explained at the end.
 6. The judge scores the report from 0 to 10 and lists what is missing. Below 8, the next round
    goes after the gaps.
@@ -91,7 +113,7 @@ With a real model, start LM Studio's server (port 1234 by default), then:
 npm start
 ```
 
-Pick a model under **System** in the sidebar and start a run.
+Pick a model under **Settings > Model** (the sidebar shows its state) and start a run.
 
 ## Which model?
 
@@ -169,22 +191,42 @@ The app starts and stops this container but never creates it.
 
 ## Settings
 
-Settings are environment variables. For the app, put them in a `woa.config` file instead: copy
-`woa.config.example` and edit it. The most useful ones:
+Open **Settings** in the sidebar. The sidebar itself only shows status (the model and the search engine); the new research
+form holds only what you decide for one run (the task, your context, the depth, and under Advanced rounds, minutes and the wait
+for your answers). Everything else is on the Settings page, in four sections:
 
-| Variable | Default | Meaning |
-|---|---|---|
-| `PORT` | `4317` | port of the local server |
-| `WOA_LLM_URL` | `http://localhost:1234/v1` | OpenAI-compatible server to use |
-| `WOA_MODEL` | none | model to load at startup |
-| `WOA_SEARCH` | `ddg` | `ddg` or `searxng` |
-| `WOA_PARALLEL` | `2` | requests sent to the model at once, 1 to 4 |
-| `WOA_INTAKE_WAIT` | `120` | seconds the team waits for your first answers, 0 to 600 |
-| `WOA_HUMAN_NAME` | `You` | the name shown on your desk |
-| `WOA_AGENT_NAMES` | Ada, Bruno, Sol, Edith, Nora, Jude | rename the team, for example `scout-a=Ada,judge=Jude` |
+- **Model**: where the model runs (this computer, OpenAI, Gemini or Claude) and which model. On this computer: the model to load,
+  Connect and Disconnect, and the model recommended for your Mac. In the cloud: add, replace or remove your API key (it is kept
+  in the macOS Keychain, never shown again) and choose a model. Your research is sent to that provider; the page says so.
+- **Search**: the engine (SearXNG or DuckDuckGo) and whether arXiv, OpenAlex and Hacker News are searched too.
+- **Team**: the names of the six agents, your name, and how long the team waits for your answers.
+- **Research steps**: follow-up questions (0 to 2), the look for unused findings, and scouts working in parallel.
 
-The full list is in [docs/PROTOCOL.md](docs/PROTOCOL.md#configuration-environment). The `WOA_`
-prefix is the project's working name, "world of agents".
+Changes are saved as you make them to `woa.config` (git-ignored; comments and other lines in it are kept). Most apply to the
+next run, with no restart; the search engine applies after you restart the app, and the page says so. A setting that is also set
+as an environment variable outside the file is shown as locked, because the environment wins. Without a `woa.config` the page
+creates one the first time you change something. A key never goes into `woa.config`.
+
+What is only in the file or the environment (not on the page): `PORT`, `WOA_LLM_URL`, `WOA_LMS_BIN`, `WOA_MODEL` (model to load
+at startup), `WOA_SEARXNG_URL`, `WOA_SEARXNG_CONTAINER`, `WOA_PROVIDER` and the other `WOA_` tuning variables. For the app, put
+them in `woa.config`: copy `woa.config.example` and edit it. The most useful ones:
+
+| Variable | Default | Meaning | On the Settings page |
+|---|---|---|---|
+| `PORT` | `4317` | port of the local server | no |
+| `WOA_LLM_URL` | `http://localhost:1234/v1` | OpenAI-compatible server to use | no |
+| `WOA_MODEL` | none | model to load at startup | no (the Model section loads one now) |
+| `WOA_SEARCH` | `ddg` | `ddg` or `searxng` | Search (after a restart) |
+| `WOA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra search sources, `none` = off | Search |
+| `WOA_PARALLEL` | `2` | requests sent to the model at once, 1 to 4 | Research steps (on or off) |
+| `WOA_FOLLOWUPS` | `2` | follow-up questions per scout and round, 0 to 2 (0 = off) | Research steps |
+| `WOA_MODERATOR` | `1` | `0` stops the skeptic from looking for unused notes before the report is read | Research steps |
+| `WOA_INTAKE_WAIT` | `120` | seconds the team waits for your first answers, 0 to 600 | Team |
+| `WOA_HUMAN_NAME` | `You` | the name shown on your desk | Team |
+| `WOA_AGENT_NAMES` | Ada, Bruno, Sol, Edith, Nora, Jude | rename the team, for example `scout-a=Ada,judge=Jude` | Team |
+
+The full list is in [docs/PROTOCOL.md](docs/PROTOCOL.md#configuration-environment). The `WOA_` prefix is the project's
+working name, "world of agents".
 
 ## Limits
 
@@ -198,6 +240,27 @@ prefix is the project's working name, "world of agents".
 - **Still early.** It has been run on macOS with one model. Linux, Windows, other models and
   other OpenAI-compatible servers are untested, and the questions-and-answers flow has so far
   been exercised mostly with the built-in mock provider.
+
+## Your notes on a report
+
+Open a report from the library and select some text: **Highlight** marks it, **Add note** marks it and opens a
+note field. Click a highlight to change its note or colour or to remove it. The small note button next to a
+section heading writes a note on the whole section, and **My notes** in the toolbar opens a list of everything you
+added (click an entry to jump to it), with a field for the report as a whole. Everything is saved as you type.
+These are your notes: they never change the report or the research (not to be mixed up with the source
+notes the scouts save, `n001` and so on, which open from the citations).
+
+Where the files live, next to the report in `runs/<id>/`:
+
+- `annotations.json`: what the app reads back. It anchors each highlight by its text, not by position, so it
+  finds its place again when the report is written again. A highlight whose text is gone stays in the list under
+  "Not found in this version".
+- `notes.md`: a readable Markdown file of your notes by section, rewritten on every change.
+
+Two downloads in the toolbar (**Export notes**): **Download my notes (.md)** is `notes.md`; **Download report with
+my notes (.md)** is the report with `==highlights==` (the common Markdown highlight extension) and your notes
+inserted after their paragraphs as quotes starting with "Note:". Printing a report prints the highlights; the My notes
+list has a switch to print your notes with them. Deleting a report deletes its notes.
 
 ## Safety
 

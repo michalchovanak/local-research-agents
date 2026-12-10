@@ -1,10 +1,13 @@
 // Optional `woa.config` in the project folder (managed mode only): plain KEY=VALUE lines, never executed.
 
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import type { AgentDef } from './types.ts';
 
 /** Only these keys are read from the file; anything else is ignored. */
-export const CONFIG_KEYS = ['WOA_MODEL', 'WOA_SEARCH', 'WOA_SEARXNG_URL', 'WOA_SEARXNG_CONTAINER', 'WOA_LLM_URL', 'WOA_LMS_BIN', 'WOA_AGENT_NAMES', 'WOA_PARALLEL', 'WOA_INTAKE_WAIT', 'WOA_HUMAN_NAME'] as const;
+export const CONFIG_KEYS = ['WOA_PROVIDER', 'WOA_MODEL', 'WOA_SEARCH', 'WOA_SEARXNG_URL', 'WOA_SEARXNG_CONTAINER', 'WOA_LLM_URL', 'WOA_LMS_BIN', 'WOA_AGENT_NAMES', 'WOA_PARALLEL', 'WOA_FOLLOWUPS', 'WOA_MODERATOR', 'WOA_INTAKE_WAIT', 'WOA_HUMAN_NAME', 'WOA_EXTRA_SOURCES'] as const;
 
 /** Parse KEY=VALUE lines. Supports `#` comment lines, blank lines, an optional `export `, and one pair of "..." or '...'. */
 export function parseConfig(text: string): Record<string, string> {
@@ -24,8 +27,18 @@ export function parseConfig(text: string): Record<string, string> {
   return out;
 }
 
+/** Keys whose value the file supplied to the environment (as opposed to a variable set outside the file, which wins and is "locked"). */
+export const fileSupplied = new Set<string>();
+
+/** Where woa.config lives: WOA_CONFIG if set, else the project folder. Tests never get the real file: without WOA_CONFIG they get a throw-away path. */
+export function configPath(env: NodeJS.ProcessEnv = process.env): string {
+  if (env.WOA_CONFIG) return env.WOA_CONFIG;
+  if (env.NODE_TEST_CONTEXT) return join(tmpdir(), `woa-test-config-${process.pid}`);
+  return fileURLToPath(new URL('../../woa.config', import.meta.url));
+}
+
 /** Apply the allowed keys of the file to `env`; a variable that is already set (non-empty) wins. Returns the keys applied. */
-export function loadConfigFile(path: string, env: NodeJS.ProcessEnv = process.env): string[] {
+export function loadConfigFile(path: string, env: NodeJS.ProcessEnv = process.env, supplied: Set<string> = fileSupplied): string[] {
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
@@ -37,10 +50,48 @@ export function loadConfigFile(path: string, env: NodeJS.ProcessEnv = process.en
   for (const k of CONFIG_KEYS) {
     if (parsed[k] && !env[k]) {
       env[k] = parsed[k];
+      supplied.add(k);
       applied.push(k);
     }
   }
   return applied;
+}
+
+/** A value as it is written to the file: bare when it is plain, else in double quotes. Throws on a value the parser could not read back. */
+export function formatConfigValue(v: string): string {
+  if (/[\u0000-\u001f"]/.test(v)) throw new Error('value cannot be written to the config file');
+  return /^[A-Za-z0-9_.:\/@+-]+$/.test(v) ? v : `"${v}"`;
+}
+
+/**
+ * The text of a config file with `updates` applied: a key that is there is changed in place (a repeated key keeps only its first line,
+ * since the last one would win), a key set to null is removed, a new key is appended. Comments, blank lines, unknown lines
+ * and the order of everything else are kept exactly.
+ */
+export function updateConfigText(text: string, updates: Record<string, string | null>): string {
+  const eol = /\r\n/.test(text) ? '\r\n' : '\n';
+  const lines = text === '' ? [] : text.split(/\r?\n/);
+  if (lines.length && lines[lines.length - 1] === '') lines.pop();
+  const done = new Set<string>();
+  const out: string[] = [];
+  for (const line of lines) {
+    const m = /^(\s*(?:export\s+)?)([A-Z][A-Z0-9_]*)(\s*=)/.exec(line);
+    if (!m || !Object.hasOwn(updates, m[2])) { out.push(line); continue; }
+    const key = m[2];
+    const v = updates[key];
+    if (v === null || done.has(key)) continue;
+    done.add(key);
+    out.push(`${m[1]}${key}=${formatConfigValue(v)}`);
+  }
+  for (const [key, v] of Object.entries(updates)) if (v !== null && !done.has(key)) out.push(`${key}=${formatConfigValue(v)}`);
+  return out.length ? out.join(eol) + eol : '';
+}
+
+/** Write `text` to `path` through a temporary file in the same folder, so a reader never sees half a file. */
+export function writeConfigFile(path: string, text: string): void {
+  const tmp = `${path}.${process.pid}.tmp`;
+  writeFileSync(tmp, text, { mode: existsSync(path) ? undefined : 0o644 });
+  renameSync(tmp, path);
 }
 
 /** Parse `scout-a=Name,scout-b=Name,...` into id -> display name. Unknown ids are ignored by `namedAgents`; names are trimmed and capped at 24 characters. */

@@ -49,7 +49,7 @@ export function createDesk(o) {
   done.append(doneSum, doneList);
 
   const csec = h('section', 'desk-sec');
-  const chead = h('h3', 'desk-h', 'Tell the team something');
+  const chead = h('h3', 'desk-h', 'Anything else the team should know?');
   chead.id = 'desk-c';
   csec.setAttribute('aria-labelledby', 'desk-c');
   const cnote = h('p', 'help');
@@ -57,14 +57,20 @@ export function createDesk(o) {
   let composerFor = null;
 
   const ssec = h('section', 'desk-sec');
-  const shead = h('h3', 'desk-h', 'What you have said');
+  const shead = h('h3', 'desk-h', 'Sent to the team');
   shead.id = 'desk-s';
   ssec.setAttribute('aria-labelledby', 'desk-s');
   const slist = h('ul', 'hlist');
   const sempty = h('p', 'help', 'Nothing yet. Anything you tell the team shows up here, with what it did about it.');
   ssec.append(shead, sempty, slist);
 
-  root.append(intro, quiet, barSlot, qsec, done, csec, ssec);
+  const qok = h('p', 'desk-ok');
+  qok.setAttribute('role', 'status');
+  qok.hidden = true;
+  qsec.insertBefore(qok, qempty);
+  quiet.hidden = true;
+  done.hidden = true;
+  root.append(intro, barSlot, qsec, csec, ssec);
 
   // ---- question cards (kept between renders so a half-typed answer survives) ----
   const cards = new Map(); // question id -> { el, ta, send, skipBtn, msg, busy }
@@ -89,6 +95,7 @@ export function createDesk(o) {
     const title = h('h4', 'qcard-q', q.question);
     title.id = 'qc-' + q.id;
     el.append(head, title);
+    if (q.kind === 'lookup') el.append(h('p', 'qcard-lookup', 'The team searched for this and could not find a reliable answer. If you happen to know it, tell us; otherwise skip it.'));
     if (q.why) { const p = h('p', 'qcard-why'); p.append(h('b', '', 'Why it matters. '), q.why); el.append(p); }
     if (q.assumption) { const p = h('p', 'qcard-assume'); p.append(h('b', '', 'If you don’t answer, we assume: '), q.assumption); el.append(p); }
     const ta = h('textarea');
@@ -132,7 +139,8 @@ export function createDesk(o) {
       sync();
       try {
         await fn();
-        msg.textContent = 'Sent. Waiting for the team to confirm…';
+        msg.textContent = 'Sent.';
+        msg.className = 'cbox-msg cbox-msg--ok';
         o.afterSend();
       } catch (e) {
         c.busy = false;
@@ -153,8 +161,8 @@ export function createDesk(o) {
   function saidItem(it, st, runId, facts, d) {
     const li = h('li', 'hitem hitem--resolved');
     const top = h('div', 'hitem-top');
-    const status = (label, assume) => {
-      const box = h('div', 'hstatus hstatus--resolved');
+    const status = (label, assume, quiet) => {
+      const box = h('div', 'hstatus ' + (quiet ? 'hstatus--a-noted' : 'hstatus--resolved'));
       const line = h('p', 'hstatus-line');
       const dot = h('i', 'hdot');
       dot.setAttribute('aria-hidden', 'true');
@@ -164,19 +172,23 @@ export function createDesk(o) {
       return box;
     };
     if (it.kind === 'fact') {
-      top.append(h('span', 'hitem-on', 'At the start'));
+      top.append(h('span', 'hitem-on', it.asked ? 'Your answer at the start' : 'At the start'));
       if (it.at) top.append(h('span', 'hitem-when', relTime(it.at)));
-      li.append(top, h('p', 'hitem-text', it.fact.text), status('Added to what we know about you'));
+      const p = h('p', 'hitem-text');
+      if (it.asked) p.append(h('span', 'hitem-q', it.asked), h('br'), it.said);
+      else p.textContent = it.fact.text;
+      li.append(top, p, status('The team has it and works with it'));
     } else if (it.kind === 'answer') {
       top.append(h('span', 'hitem-on', 'Answer to ' + nameFor(st)(it.q.by)));
       if (it.at) top.append(h('span', 'hitem-when', relTime(it.at)));
       const p = h('p', 'hitem-text');
       p.append(h('span', 'hitem-q', it.q.question), h('br'), it.q.answer);
       li.append(top, p, status('The team has your answer'));
+      li.dataset.q = it.q.id;
     } else if (it.kind === 'skip') {
       top.append(h('span', 'hitem-on', 'Skipped a question from ' + nameFor(st)(it.q.by)));
       if (it.at) top.append(h('span', 'hitem-when', relTime(it.at)));
-      li.append(top, h('p', 'hitem-text', it.q.question), status('Skipped', it.q.assumption ? 'The team assumes: ' + it.q.assumption : ''));
+      li.append(top, h('p', 'hitem-text', it.q.question), status('Skipped', it.q.assumption ? 'The team assumes: ' + it.q.assumption : '', true));
     } else {
       return inputItem(it.x, { runId, name: nameFor(st), openNote: (id, b) => o.openNote(runId, id, b), facts });
     }
@@ -198,7 +210,6 @@ export function createDesk(o) {
     const closed = d.questions.filter((q) => q.status !== 'open');
     const empty = !d.questions.length && !d.facts.length && !d.inputs.length;
     intro.hidden = !empty;
-    quiet.hidden = empty;
 
     if (barFor !== runId) {
       barFor = runId;
@@ -207,8 +218,19 @@ export function createDesk(o) {
 
     // questions
     qhead.textContent = open.length ? `Questions for you (${open.length})` : 'Questions for you';
+    const nAns = closed.filter((q) => q.status === 'answered').length;
+    const nSkip = closed.length - nAns;
+    qok.hidden = open.length > 0 || !closed.length;
+    if (!qok.hidden) {
+      const parts = [];
+      if (nAns) parts.push(nAns === 1 ? 'Your answer was sent' : `Your ${nAns} answers were sent`);
+      if (nSkip) parts.push(nSkip === 1 ? (nAns ? '1 question skipped' : 'You skipped 1 question') : (nAns ? `${nSkip} questions skipped` : `You skipped ${nSkip} questions`));
+      qok.textContent = parts.join(', ') + '. Nothing else is needed from you.';
+    }
     qempty.hidden = open.length > 0;
-    qempty.textContent = finished ? 'No questions are open.' : d.questions.length ? 'No questions are open. If the team needs you again, it asks here.' : 'No questions yet. If the team needs something only you know, it asks here. It carries on without you either way.';
+    qempty.textContent = closed.length
+      ? (finished ? 'You can read your answers below.' : 'You can read them below. If the team needs you again, it asks here.')
+      : finished ? 'The team had no questions for you.' : 'No questions yet. If the team needs something only you know, it asks here. It carries on without you either way.';
     for (const [id, c] of cards) if (!open.some((q) => q.id === id)) { c.el.remove(); cards.delete(id); }
     const nodes = open.map((q) => (cards.get(q.id) || buildCard(q)).el);
     let ref = qlist.firstChild;
@@ -216,7 +238,6 @@ export function createDesk(o) {
     while (ref) { const nx = ref.nextSibling; ref.remove(); ref = nx; }
 
     // answered and skipped
-    done.hidden = !closed.length;
     doneSum.textContent = `Answered and skipped (${closed.length})`;
     doneList.replaceChildren(...closed.map((q) => {
       const li = h('li', 'qdone-item');
@@ -228,16 +249,21 @@ export function createDesk(o) {
     // the composer
     if (composerFor !== runId) {
       composerFor = runId;
-      composer = commentBox({ runId, target: { type: 'run' }, tags: false, placeholder: 'A missing angle, a correction, a preference', label: 'Tell the team something', submit: 'Send to the team' });
+      composer = commentBox({ runId, target: { type: 'run' }, tags: false, placeholder: 'A missing angle, a correction, a preference…', label: 'Message to the team', submit: 'Send', chat: true, hint: 'Optional. Press ⌘ Return to send.' });
       csec.replaceChildren(chead, cnote, composer.el);
     }
     cnote.textContent = finished
       ? 'This research has finished. What you write here is kept with the report and used if you continue the research with it.'
-      : 'The editor reads it at the next checkpoint and tells you what it did.';
+      : 'Optional, any time. The research does not wait for it: the editor reads it at the next checkpoint and tells you here what it did.';
 
     // everything said, newest first
     const items = [];
-    for (const f of d.facts) items.push({ kind: 'fact', at: f.at || 0, fact: f });
+    for (const f of d.facts) {
+      // "Faster delivery (answer to: Which …?)" is an answer given at the start: show it as question and answer, once
+      const m = /^([\s\S]*?) \(answer to: ([\s\S]*)\)$/.exec(f.text || '');
+      if (m && closed.some((q) => q.status === 'answered' && q.question === m[2])) continue;
+      items.push({ kind: 'fact', at: f.at || 0, fact: f, asked: m ? m[2] : '', said: m ? m[1] : '' });
+    }
     for (const q of closed) items.push({ kind: q.status === 'answered' ? 'answer' : 'skip', at: q.answeredAt || q.at || 0, q });
     for (const x of d.inputs) items.push({ kind: 'comment', at: x.at || 0, x });
     items.sort((a, b) => b.at - a.at);

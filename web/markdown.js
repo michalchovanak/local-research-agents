@@ -10,7 +10,7 @@ export function safeUrl(u) {
   }
 }
 
-const INLINE =
+export const INLINE =
   /`([^`\n]+)`|\*\*([^\n]+?)\*\*|__([^\n]+?)__|\*(?!\s)([^*\n]+?)\*|(?<![A-Za-z0-9])_([^_\n]+?)_(?![A-Za-z0-9])|\[([^\]\n]+)\]\(([^)\s]+)\)|\[([nNcC]\d{1,6}(?:\s*[,;]\s*[nNcC]\d{1,6})*)\]/g;
 
 /** n1 -> n001 (a note), C12 -> c012 (something the requester said). */
@@ -92,13 +92,13 @@ function inline(text, parent, opts, depth = 0) {
   if (last < text.length) parent.append(text.slice(last));
 }
 
-const RE_FENCE = /^\s*```/;
-const RE_HEAD = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
-const RE_HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
-const RE_LI = /^\s*([-*+]|\d{1,3}[.)])\s+(.*)$/;
-const RE_QUOTE = /^\s{0,3}>\s?(.*)$/;
+export const RE_FENCE = /^\s*```/;
+export const RE_HEAD = /^\s{0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+export const RE_HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
+export const RE_LI = /^\s*([-*+]|\d{1,3}[.)])\s+(.*)$/;
+export const RE_QUOTE = /^\s{0,3}>\s?(.*)$/;
 
-function startsBlock(line) {
+export function startsBlock(line) {
   return RE_FENCE.test(line) || RE_HEAD.test(line) || RE_HR.test(line) || RE_LI.test(line) || RE_QUOTE.test(line);
 }
 

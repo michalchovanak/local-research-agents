@@ -5,6 +5,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { extractJson } from './json.ts';
+import { cloudChat } from './cloud.ts';
 
 export interface ToolCall {
   id: string;
@@ -29,6 +30,8 @@ export interface Usage {
   /** undefined when the server did not report it */
   promptTokens?: number;
   completionTokens?: number;
+  /** which provider answered (absent for the local server) */
+  provider?: string;
   /** wall-clock ms of the whole completion request */
   ms: number;
   /** the most completion requests of this process that were in flight at once while this one ran (1 = it ran alone) */
@@ -39,6 +42,8 @@ export interface ChatResult {
   content: string;
   toolCalls: ToolCall[];
   usage: Usage;
+  /** why the model stopped, when the server said: 'length' = cut off by the token cap (tool calls are then dropped), 'refusal' = the provider declined */
+  finishReason?: 'stop' | 'tool_calls' | 'length' | 'refusal';
 }
 
 export function llmUrl(): string {
@@ -47,8 +52,8 @@ export function llmUrl(): string {
 
 export function httpText(
   url: string,
-  o: { method?: string; body?: string; timeoutMs: number; signal?: AbortSignal },
-): Promise<{ status: number; text: string }> {
+  o: { method?: string; body?: string; timeoutMs: number; signal?: AbortSignal; headers?: Record<string, string> },
+): Promise<{ status: number; text: string; headers: Record<string, string | string[] | undefined> }> {
   return new Promise((resolve, reject) => {
     let u: URL;
     try {
@@ -64,7 +69,7 @@ export function httpText(
       timedOut = true;
       ac.abort();
     }, o.timeoutMs);
-    const headers: Record<string, string> = { accept: 'application/json' };
+    const headers: Record<string, string> = { accept: 'application/json', ...(o.headers ?? {}) };
     if (o.body !== undefined) {
       headers['content-type'] = 'application/json';
       headers['content-length'] = String(Buffer.byteLength(o.body));
@@ -94,7 +99,7 @@ export function httpText(
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => {
         done();
-        resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') });
+        resolve({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8'), headers: res.headers });
       });
       res.on('error', fail);
     });
@@ -116,7 +121,7 @@ export async function probeModels(timeoutMs = 2000): Promise<{ reachable: boolea
   }
 }
 
-function parseArgs(raw: unknown): Record<string, unknown> {
+export function parseArgs(raw: unknown): Record<string, unknown> {
   if (raw && typeof raw === 'object') return raw as Record<string, unknown>;
   if (typeof raw !== 'string' || !raw.trim()) return {};
   try {
@@ -144,7 +149,10 @@ export async function chat(o: {
   onUsage?: (u: Usage) => void;
   /** aborts the request; the signal's reason (a RunAbort) is thrown as it is */
   signal?: AbortSignal;
+  /** which provider answers: 'local' (default, the OpenAI-compatible server at WOA_LLM_URL) or a cloud provider id */
+  provider?: string;
 }): Promise<ChatResult> {
+  if (o.provider && o.provider !== 'local') return cloudChat({ ...o, provider: o.provider });
   const body: Record<string, unknown> = {
     model: o.model,
     messages: o.messages,

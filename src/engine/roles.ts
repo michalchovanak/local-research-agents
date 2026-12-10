@@ -77,6 +77,28 @@ export function noteSystem(now: Date = new Date()): string {
   );
 }
 
+export function scoutFollowupSystem(now: Date = new Date()): string {
+  return (
+    `${common(now)}\n\nRole: scout (researcher). Follow-up questions. You get the notes you saved this round and the questions the team already asked. ` +
+    `Propose at most 2 new questions that something SPECIFIC in one of your notes raises: a named report, person, product, figure, method, claim or disagreement that the existing questions do not cover. ` +
+    `Each question names that thing, says what evidence is wanted, and can be answered by a web search today. ` +
+    `Never repeat or rephrase a question already asked, never ask something general, and never ask for guarantees about the future or for internal data. ` +
+    `Give the id of the note that raised each question. Propose nothing when no note raises anything new. ` +
+    `Reply with JSON only: [{"fromNote": "n001", "question": "..."}] or [].`
+  );
+}
+
+export function skepticDrawerSystem(now: Date = new Date()): string {
+  return (
+    `${common(now)}\n\nRole: skeptic. What did we leave in the drawer? You get the task, the headings (with the first words) of the report's sections, and usable research notes that the report does not cite. ` +
+    `Pick at most 3 notes that would materially add to the report: a new fact, a contradiction with what the report says, or a consequence nobody drew. ` +
+    `A note that only repeats what the report already says, or is trivial, is not worth picking. For each pick give "noteId", "kind" ("fact", "contradiction" or "consequence"), ` +
+    `"section" (the exact heading of the existing section it belongs to, or "new" when it needs a section of its own, then also give "heading" for that new section) and "reason" (one plain line). ` +
+    `Never pick the Recommendation or "${NOT_FOUND_HEADING}" as the section. Also list in "later" up to 3 other notes that are relevant but not worth a place now, each with a short reason, so the team can research them next round. ` +
+    `Reply with JSON only: {"picks": [{"noteId": "n001", "kind": "fact", "section": "<heading>", "reason": "..."}], "later": [{"noteId": "n002", "reason": "..."}]}. Use {"picks": [], "later": []} when nothing is worth adding.`
+  );
+}
+
 export function skepticSystem(now: Date = new Date()): string {
   return (
     `${common(now)}\n\nRole: skeptic. You do not give verdicts; the engine does. For each research note answer exactly three questions: ` +
@@ -99,7 +121,8 @@ export function editorPlanSystem(now: Date = new Date()): string {
 
 export function editorNextSystem(now: Date = new Date()): string {
   return (
-    `${common(now)}\n\nRole: editor. Next round: write the questions for the next research round. You get the judge's list of what is missing, a coverage table (kept notes per lens) and leads (names worth following up). ` +
+    `${common(now)}\n\nRole: editor. Next round: write the questions for the next research round. You get the judge's list of what is missing, a coverage table (kept notes per lens), leads (names worth following up) and sometimes open threads (notes that did not make it into the report). ` +
+    `Turn an open thread into a question only when a web search can confirm or extend it. ` +
     `Give priority to lenses with fewer than 2 kept notes. Turn leads into questions about the primary source ("what does <name> say or publish about ..."). ` +
     `Turn the judge's items into answerable questions, and silently drop any item that nobody can answer from public sources that exist today (guarantees about the future, confirmed future prices, internal data); the report will state such limits instead. ` +
     `If you are given an earlier question for a lens that still has no kept note, do not repeat it: try another angle, such as named reports, named analysts, or a different source type. ` +
@@ -270,9 +293,12 @@ export function editorAskSystem(now: Date = new Date()): string {
     `${common(now)}\n\nRole: editor. Questions for the requester. The requester is a person who can answer when they like. ` +
     `Ask a question ONLY when the answer would change the recommendation: budget, scale, constraints, tools already in use, region, priorities, must-haves. ` +
     `Never ask what the task or the known facts already say, never ask something you already asked, never ask something general or obvious, and never ask for personal data. ` +
+    `There are two kinds of question. "you": something only the requester knows (their budget, team, tools, region, priorities). "lookup": a public fact about the world (a price, a product feature, a date, a statistic). ` +
+    `Public facts are the job of the scouts, who search the web: NEVER ask one before the research has started, and later ask one only when the team already searched for it and the judge still lists it as missing. ` +
+    `Such a question has "kind": "lookup" and its "why" starts by admitting it plainly: "We searched for this and could not find it." Every other question has "kind": "you". ` +
     `At most the number you are told; zero is fine and usually right when the task is clear. Each question is one short sentence in the language of the task. ` +
     `Every question has "why" (one sentence: how the answer changes the result), "assumption" (one sentence: what the team will assume if nobody answers) and optionally "options" (0 to 4 short suggested answers). ` +
-    `Reply with JSON only: a JSON array of {"question": "...", "why": "...", "assumption": "...", "options": ["..."]}, or [] when nothing is worth asking.`
+    `Reply with JSON only: a JSON array of {"kind": "you", "question": "...", "why": "...", "assumption": "...", "options": ["..."]}, or [] when nothing is worth asking.`
   );
 }
 
@@ -280,8 +306,11 @@ export function judgeAskSystem(now: Date = new Date()): string {
   return (
     `${common(now)}\n\nRole: judge. Question for the requester. You just scored the report. If ONE answer from the requester would make the report clearly more useful to them ` +
     `(budget, scale, constraints, tools already in use, region, priorities, must-haves), ask it; otherwise ask nothing. Never repeat or rephrase a question already asked, never ask what the facts already say. ` +
+    `There are two kinds of question. "you": something only the requester knows (their budget, team, tools, region, priorities). "lookup": a public fact about the world (a price, a product feature, a date, a statistic). ` +
+    `Public facts are the job of the scouts, who search the web: NEVER ask one before the research has started, and later ask one only when the team already searched for it and the judge still lists it as missing. ` +
+    `Such a question has "kind": "lookup" and its "why" starts by admitting it plainly: "We searched for this and could not find it." Every other question has "kind": "you". ` +
     `Each question has "why" (one sentence), "assumption" (one sentence: what the team will assume if nobody answers) and optionally "options" (0 to 4 short answers). ` +
-    `Reply with JSON only: a JSON array of {"question": "...", "why": "...", "assumption": "...", "options": ["..."]}, or [].`
+    `Reply with JSON only: a JSON array of {"kind": "you", "question": "...", "why": "...", "assumption": "...", "options": ["..."]}, or [].`
   );
 }
 

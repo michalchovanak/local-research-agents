@@ -3,6 +3,7 @@
 // shows http://localhost:4317 in a window, and stops what it started when you quit.
 import AppKit
 import WebKit
+import UserNotifications
 
 let port = 4317
 /// Height of the strip at the top of the window that stays a native drag area (no web content is clickable there).
@@ -127,7 +128,7 @@ let injected = """
 // MARK: - app delegate
 
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNavigationDelegate, WKUIDelegate,
-                         WKDownloadDelegate, WKScriptMessageHandler {
+                         WKDownloadDelegate, WKScriptMessageHandler, UNUserNotificationCenterDelegate {
   var window: NSWindow!
   var webView: WKWebView!
   var effect: NSVisualEffectView!
@@ -157,6 +158,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
       s.resume()
       if keep == 0 { sigSource = s } else { sigIntSource = s }
     }
+    UNUserNotificationCenter.current().delegate = self
     buildMenus()
     buildWindow()
     NSApp.activate(ignoringOtherApps: true)
@@ -171,6 +173,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     ucc.addUserScript(WKUserScript(source: injected, injectionTime: .atDocumentStart, forMainFrameOnly: true))
     ucc.add(self, name: "woaPrint")
     ucc.add(self, name: "woaClipboard")
+    ucc.add(self, name: "woaAttention")
     cfg.userContentController = ucc
     webView = WKWebView(frame: .zero, configuration: cfg)
     webView.navigationDelegate = self
@@ -187,6 +190,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     window.titleVisibility = .hidden
     window.titlebarAppearsTransparent = true
     window.titlebarSeparatorStyle = .none
+    // an empty unified toolbar makes the title bar taller, which moves the close/minimise/zoom buttons inward and down
+    // (about 20 pt from the corner) so they sit inside the page's floating sidebar instead of on its rounded corner
+    let toolbar = NSToolbar(identifier: "main")
+    window.toolbar = toolbar
+    window.toolbarStyle = .unified
     window.isMovableByWindowBackground = false
     // no forced appearance: the window, the web view and prefers-color-scheme all follow the system
     window.isOpaque = false
@@ -471,8 +479,64 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(s, forType: .string)
       }
+    case "woaAttention":
+      guard let d = m.body as? [String: Any], let kind = d["kind"] as? String else { break }
+      if kind == "count" {
+        let n = d["count"] as? Int ?? 0
+        NSApp.dockTile.badgeLabel = n > 0 ? String(n) : nil
+        if n == 0 { UNUserNotificationCenter.current().removeAllDeliveredNotifications() }
+      } else if kind == "question" {
+        questionArrived(title: d["title"] as? String ?? "The team has a question for you", body: d["body"] as? String ?? "")
+      }
     default: break
     }
+  }
+
+  // MARK: attention (a question for the person)
+
+  /// The macOS way: a notification with the default sound (the system's Notification settings decide about banner and
+  /// sound), one Dock bounce when the app is in the background. Without permission: a plain system sound instead.
+  func questionArrived(title: String, body: String) {
+    if !NSApp.isActive { NSApp.requestUserAttention(.informationalRequest) }
+    let center = UNUserNotificationCenter.current()
+    let post = {
+      let c = UNMutableNotificationContent()
+      c.title = title
+      c.body = body
+      c.sound = .default
+      center.add(UNNotificationRequest(identifier: UUID().uuidString, content: c, trigger: nil)) { err in
+        if err != nil { DispatchQueue.main.async { NSSound(named: "Glass")?.play() } }
+      }
+    }
+    center.getNotificationSettings { st in
+      switch st.authorizationStatus {
+      case .authorized, .provisional: post()
+      case .notDetermined:
+        center.requestAuthorization(options: [.alert, .sound]) { ok, _ in
+          if ok { post() } else { DispatchQueue.main.async { NSSound(named: "Glass")?.play() } }
+        }
+      default: DispatchQueue.main.async { NSSound(named: "Glass")?.play() }
+      }
+    }
+  }
+
+  // the app is in front: no banner over the window the person is looking at, only the sound
+  func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent n: UNNotification,
+                              withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
+    done([.sound])
+  }
+
+  // a click on the notification opens the question
+  func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive r: UNNotificationResponse,
+                              withCompletionHandler done: @escaping () -> Void) {
+    DispatchQueue.main.async {
+      NSApp.activate(ignoringOtherApps: true)
+      self.window.makeKeyAndOrderFront(nil)
+      if self.showingWeb {
+        self.webView.evaluateJavaScript("location.hash = '#/live'; setTimeout(function () { var b = document.getElementById('attn-answer'); if (b && !b.hidden) b.click(); }, 150);", completionHandler: nil)
+      }
+    }
+    done()
   }
 
   @objc func printPage() {

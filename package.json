@@ -11,6 +11,7 @@
     "mock": "WOA_MOCK=1 node src/server.ts",
     "app": "open \"Local Research Agents.app\"",
     "build:app": "bash scripts/build-app.sh",
-    "test": "node --test"
+    "test": "node --test",
+    "eval": "node scripts/eval.ts"
   }
 }

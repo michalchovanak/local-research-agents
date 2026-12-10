@@ -5,6 +5,7 @@
 
 import { execFile } from 'node:child_process';
 import { probeModels } from './llm.ts';
+import { getActive } from './providers.ts';
 import {
   getModelState,
   isLmsMissing,
@@ -214,6 +215,12 @@ async function startSearch(): Promise<void> {
 
 // ---- LM Studio ----
 async function startModel(): Promise<void> {
+  if (getActive().provider !== 'local') {
+    // a cloud provider is active: LM Studio is left exactly as it is (no server start, no model load)
+    st.lmStudio = { ...st.lmStudio, state: 'off', detail: 'a cloud provider is active' };
+    st.model = { ...st.model, state: 'off', detail: 'a cloud provider is active' };
+    return;
+  }
   st.lmStudio = { ...st.lmStudio, state: 'starting', detail: '' };
   let reachable = (await probeModels(1500)).reachable;
   if (!reachable) {

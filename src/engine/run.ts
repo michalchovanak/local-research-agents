@@ -6,13 +6,16 @@ import type { Ctx, DepthPreset, FinishReason, Note, NoteInput, Provider, Questio
 import { RunAbort } from './abort.ts';
 import { DONE_SCORE, applyAcceptanceGate, coverageOf, ensureLensCoverage, finalizeNext, isUsable, rephraseForUncovered, uncoveredLenses } from './lenses.ts';
 import { appendGlossary, appendSources, cleanTerms, stripGlossaryCitations, stripSources } from './report.ts';
-import { assemble, buildDraft, isGateReason, reviseSections } from './compose.ts';
-import type { ComposeEnv } from './compose.ts';
+import { assemble, buildDraft, dedupDoc, isGateReason, reviseSections } from './compose.ts';
+import type { ComposeEnv, DedupResult } from './compose.ts';
+import { chaseFollowups } from './followups.ts';
+import { finishModeration, moderate } from './moderator.ts';
 import { createLlmProvider } from './agents.ts';
 import { createMockProvider } from './mock.ts';
 import { mapPool, parallelism } from './parallel.ts';
 import { deriveVerdict } from './verdict.ts';
 import { probeModels, llmUrl } from './llm.ts';
+import { PROVIDERS, isCloud, resolveKey } from './providers.ts';
 import { addNote, createRun, getRun, listNotes, readNote, readSectionCache, seedFromRun, setVerdict, writeReport, writeSectionCache } from './store.ts';
 import type { RunHandle } from './store.ts';
 import { HUMAN_ID, humanName, intakeWaitDefault } from './human.ts';
@@ -54,6 +57,17 @@ class RunCtx implements Ctx {
     }
   }
 
+  /** the share of the run's time budget that is still left (1 = all, 0 = none) */
+  timeLeft(): number {
+    const h = this.handle;
+    const total = h.run.maxMinutes * 60_000;
+    return total > 0 ? Math.max(0, Math.min(1, 1 - (Date.now() - h.startMs) / total)) : 0;
+  }
+
+  followupAsked(agent: string, info: { question: string; lens: string; fromNoteId: string }): void {
+    this.handle.emit('followup.asked', agent, { round: this.round, question: clip(info.question, 300), lens: info.lens, fromNoteId: info.fromNoteId });
+  }
+
   move(agent: string, to: string): void {
     if (this.positions.get(agent) === to) return;
     this.positions.set(agent, to);
@@ -87,8 +101,8 @@ class RunCtx implements Ctx {
     this.handle.emit('tool.result', agent, { tool, ok, summary: clip(summary, 200) });
   }
 
-  sectionEvent(info: { heading: string; noteIds: string[]; cached: boolean }): void {
-    this.handle.emit('report.section', 'editor', { round: this.round, heading: info.heading, noteIds: info.noteIds, cached: info.cached });
+  sectionEvent(info: { heading: string; noteIds: string[]; cached: boolean; moderator?: boolean }): void {
+    this.handle.emit('report.section', 'editor', { round: this.round, heading: info.heading, noteIds: info.noteIds, cached: info.cached, ...(info.moderator ? { moderator: true } : {}) });
   }
 
   sectionDone(info: { heading: string; ok: boolean }): void {
@@ -110,6 +124,7 @@ class RunCtx implements Ctx {
       published: note.published,
       vendorClaim: !!note.vendorClaim,
       quoteVerified: note.quoteVerified !== false,
+      ...(note.followupOf ? { followupOf: note.followupOf } : {}),
     });
     this.handle.emit('tool.result', agent, { tool: 'save_note', ok: true, summary: `saved ${note.noteId}` });
     return note;
@@ -123,7 +138,12 @@ class RunCtx implements Ctx {
     return this.handle.human.view();
   }
 
+  get provider(): string | undefined {
+    return this.handle.run.provider;
+  }
+
   usage(agent: string, u: { model: string; promptTokens?: number; completionTokens?: number; ms: number; concurrent?: number }): void {
+    this.handle.addUsage(u.promptTokens, u.completionTokens);
     if (!u.completionTokens || u.completionTokens <= 0) return;
     // tokensPerSec is PER REQUEST (completion tokens over this request's own wall time); with parallel lanes the sum of the
     // requests that overlapped is the combined throughput, and `concurrent` says how many shared the model while this one ran
@@ -159,6 +179,10 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
   const continued = !!h.run.continuedFrom;
   let missing: string[] = continued ? lastJudgeMissing(h.run.continuedFrom!) : [];
   const cache = readSectionCache(h.run.id);
+  /** every question asked so far in this run (planned and follow-up), for the follow-up duplicate check */
+  const asked: string[] = [];
+  /** open threads from the moderator of the previous round, for the next planning */
+  let threads: string[] = [];
   for (let n = 1; n <= h.run.maxRounds; n++) {
     const round = h.baseRound + n; // a continued run numbers its rounds on from the run it continues
     const roundsLeft = h.run.maxRounds - n;
@@ -182,7 +206,7 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
       ctx.status('editor', 'Planning the next questions');
       const coverage = coverageOf(ctx.notes());
       const none = uncoveredLenses(ctx.notes());
-      const raw = await p.next(ctx, { missing, coverage, previous: questions, uncovered: none });
+      const raw = await p.next(ctx, { missing, coverage, previous: questions, uncovered: none, ...(threads.length ? { threads } : {}) });
       const next = finalizeNext(raw.map((q) => ({ text: q.text, lens: q.lens })), { missing, coverage }, ctx.task);
       // lenses without a single kept note: never ask the same question again
       questions = rephraseForUncovered(next, questions, none, ctx.task);
@@ -191,6 +215,7 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     questions = injectResearch(questions, h.human.takeResearch(3));
     ctx.say('editor', `Questions for round ${round}:\n` + questions.map((q, i) => `${i + 1}. [${q.lens}] ${q.text}`).join('\n'));
     h.emit('round.started', undefined, { round, questions: questions.map((q) => q.text), lenses: questions.map((q) => q.lens) });
+    for (const q of questions) asked.push(q.text);
 
     // 2. internet
     const assignments = splitForScouts(questions);
@@ -211,7 +236,10 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
         ctx.checkpoint();
         ctx.move(agent, 'internet');
         ctx.status(agent, `Researching ${qs.length} question(s)`);
-        const summary = await p.scout(ctx, agent, qs);
+        let summary = await p.scout(ctx, agent, qs);
+        // follow-up questions that this scout's own notes raise, researched by the same scout in this round (one level, see followups.ts)
+        const more = await chaseFollowups(ctx, p, agent, qs, asked);
+        if (more) summary = `${summary} ${more}`.slice(0, 1200);
         if (par > 1) tell(agent, summary); // with two lanes a scout tells the team as soon as it is done, not after the other one
         return [agent, summary];
       },
@@ -252,9 +280,37 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     const hv = ctx.human();
     const validIds = new Set([...ctx.notes().map((x) => x.noteId), ...hv.facts.map((f) => f.id)]);
     const env: ComposeEnv = { ctx, p, round, cache, saveCache: () => writeSectionCache(h, cache), facts: hv.facts };
-    const doc = await buildDraft(env, usable, { missing: missing.filter((m) => !isGateReason(m)), uncovered: uncoveredLenses(ctx.notes()), assumptions: hv.assumptions.map((a) => a.assumption) });
+    const outlineInput = { missing: missing.filter((m) => !isGateReason(m)), uncovered: uncoveredLenses(ctx.notes()), assumptions: hv.assumptions.map((a) => a.assumption) };
+    const doc = await buildDraft(env, usable, outlineInput);
+    let dedupShown = 0;
+    const showDedup = (stage: 'draft' | 'moderated' | 'revised', d: DedupResult | undefined) => {
+      if (!d || !d.removed || d.removed === dedupShown) return;
+      dedupShown = d.removed;
+      h.emit('report.deduped', 'editor', { round, stage, removed: d.removed, sections: d.sections });
+      ctx.say('editor', `Removed ${d.removed} repeated sentence${d.removed === 1 ? '' : 's'} (${d.sections.map((x) => x.heading).join('; ')}).`);
+    };
+    showDedup('draft', doc.dedup);
+    // 4a. moderator: the skeptic looks for usable notes the draft does not cite; the editor rewrites only the sections they go to
+    let moderation = null as Awaited<ReturnType<typeof moderate>>;
+    try {
+      moderation = await moderate(env, doc, usable, outlineInput, validIds);
+      if (moderation?.rewritten.length) {
+        showDedup('moderated', dedupDoc(doc));
+        ctx.say('editor', `Added notes from the drawer to ${moderation.rewritten.length} section(s): ${moderation.rewritten.join('; ')}.`);
+      }
+    } catch (e) {
+      if (e instanceof RunAbort) throw e;
+      console.error('woa: moderator step failed:', e instanceof Error ? e.message : e);
+      moderation = null;
+    }
     const withSources = (t: string) => appendSources(t, ctx.notes(), { facts: ctx.human().facts, assumptions: ctx.human().assumptions });
     let text = withSources(assemble(doc, validIds));
+    if (moderation) {
+      const fin = finishModeration(moderation, round, assemble(doc, validIds), ctx.notes());
+      h.emit('notes.unused', 'skeptic', fin.event);
+      threads = fin.threads;
+      if (fin.event.picked.length) ctx.say('skeptic', `${fin.event.placed} of ${fin.event.picked.length} picked note${fin.event.picked.length === 1 ? ' is' : 's are'} now in the report.`, 'editor');
+    } else threads = [];
     const rep = writeReport(h, text);
     h.emit('report.updated', 'editor', rep);
     ctx.say('editor', `Report version ${rep.version} is ready (${rep.chars} characters).`);
@@ -286,6 +342,7 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
         try {
           const revised = await reviseSections(env, doc, unclear, usable);
           if (revised.length) ctx.say('editor', `Revised ${revised.length} section(s): ${revised.join('; ')}.`);
+          if (revised.length) showDedup('revised', dedupDoc(doc));
         } catch (e) {
           if (e instanceof RunAbort) throw e;
           console.error('woa: revision failed:', e instanceof Error ? e.message : e);
@@ -337,8 +394,14 @@ async function execute(h: RunHandle): Promise<void> {
   const run = h.run;
   let provider: Provider | null = null;
   let startupError = '';
+  const cloud = !run.mock && isCloud(run.provider);
   if (run.mock) {
     provider = createMockProvider();
+  } else if (cloud) {
+    // a cloud run never touches LM Studio: no probe, no load
+    if (!run.model) startupError = 'no model chosen';
+    else if (!(await resolveKey(run.provider as 'openai'))) startupError = `No API key for ${PROVIDERS[run.provider as 'openai'].label}. Add one under Providers.`;
+    else provider = createLlmProvider(run.model);
   } else {
     if (!run.model) {
       startupError = 'no model loaded';
@@ -354,6 +417,7 @@ async function execute(h: RunHandle): Promise<void> {
     maxMinutes: run.maxMinutes,
     mock: run.mock,
     model: run.model,
+    provider: run.mock ? 'mock' : run.provider ?? 'local',
     agents: namedAgents(AGENTS, process.env.WOA_AGENT_NAMES),
     parallel: parallelism(),
     human: { id: HUMAN_ID, name: humanName() },
@@ -381,7 +445,7 @@ async function execute(h: RunHandle): Promise<void> {
   }
 }
 
-export function startRun(o: { model?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string }): RunHandle {
+export function startRun(o: { model?: string; provider?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string }): RunHandle {
   const mock = o.mock || process.env.WOA_MOCK === '1';
   const h = createRun({
     task: o.task,
@@ -389,6 +453,7 @@ export function startRun(o: { model?: string; task: string; maxRounds: number; m
     maxMinutes: o.maxMinutes,
     mock,
     model: mock ? 'mock' : o.model || '',
+    provider: mock ? 'mock' : o.provider || 'local',
     depth: o.depth ?? null,
     context: o.context ?? null,
     intakeWaitSec: o.intakeWaitSec ?? intakeWaitDefault(o.depth ?? null),

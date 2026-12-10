@@ -72,15 +72,15 @@ export async function askHumanQuestions(h: RunHandle, ctx: Ctx, p: Provider, pha
     console.error('woa: asking the requester failed:', e instanceof Error ? e.message : e);
     return [];
   }
-  const clean = validateAsked(Array.isArray(raw) ? raw : [], hs, ctx.task, room);
+  const clean = validateAsked(Array.isArray(raw) ? raw : [], hs, ctx.task, room, phase);
   const ids: string[] = [];
   for (const q of clean) {
     const id = hs.nextQuestionId();
-    h.emit('human.asked', agent, { id, by: agent, round: ctx.round, question: q.question, why: q.why, assumption: q.assumption, options: q.options });
+    h.emit('human.asked', agent, { id, by: agent, round: ctx.round, question: q.question, why: q.why, assumption: q.assumption, options: q.options, ...(q.kind === 'lookup' ? { kind: 'lookup' } : {}) });
     ids.push(id);
   }
   if (clean.length) {
-    ctx.say(agent, `${clean.length === 1 ? 'A question' : 'Questions'} for you (answer whenever you like; until then we work with an assumption):\n` + clean.map((q) => `- ${q.question} (if nobody answers, we assume: ${q.assumption})`).join('\n'), 'all');
+    ctx.say(agent, `${clean.length === 1 ? 'A question' : 'Questions'} for you (answer whenever you like; until then we work with an assumption):\n` + clean.map((q) => `- ${q.question} (${q.kind === 'lookup' ? 'we searched for this and could not find it; ' : ''}if nobody answers, we assume: ${q.assumption})`).join('\n'), 'all');
   }
   return ids;
 }

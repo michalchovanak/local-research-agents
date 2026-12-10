@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "note": "Fixed research tasks for comparing pipeline versions. Generic topics only. Do not edit the wording of a task between two runs you want to compare; add a new task instead.",
+  "tasks": [
+    {
+      "id": "compare-tools",
+      "kind": "comparison of tools",
+      "task": "Compare self-hosted open-source password managers with hosted password managers for a family of four that shares some accounts. Cover security model, sharing features, recovery options, maintenance effort and yearly cost, and say which option fits which kind of family."
+    },
+    {
+      "id": "howto-adoption",
+      "kind": "how-to / adoption plan",
+      "task": "How should a small medical practice with eight staff plan the move from paper records to an electronic health record system? Give the steps in order, what to check when choosing a system, the main risks, and what the move typically costs and how long it takes."
+    },
+    {
+      "id": "market-numbers",
+      "kind": "market / number question",
+      "task": "How large is the global market for home solar panels and home batteries, how fast is it growing, which regions drive the growth, and which published forecasts exist for the next five years? Give figures with their sources and say where sources disagree."
+    },
+    {
+      "id": "technical",
+      "kind": "technical question",
+      "task": "How do the main index types for vector search (graph-based such as HNSW, inverted-file such as IVF, and product quantization) work, and what are the trade-offs between recall, memory use, build time and query speed? Give typical numbers where published and guidance on which to choose for collections of one million and one billion vectors."
+    },
+    {
+      "id": "recent-events",
+      "kind": "recent events",
+      "task": "What changed in the last twelve months in the regulation of artificial intelligence in the European Union, which obligations apply to a small software company that uses third-party AI models, and which deadlines are coming next?"
+    },
+    {
+      "id": "thin-evidence",
+      "kind": "little public evidence",
+      "task": "What does public evidence say about the long-term effect of a four-day working week on productivity and staff turnover in small manufacturing businesses with fewer than fifty employees? Separate measured results from opinions and say plainly what has not been studied."
+    }
+  ]
+}

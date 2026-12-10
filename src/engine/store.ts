@@ -8,6 +8,7 @@ import { SOURCE_TYPES } from './types.ts';
 import { RunAbort } from './abort.ts';
 import type { DepthPreset, EventType, FinishReason, Note, Run, SourceType, Verdict, WoaEvent } from './types.ts';
 import { HumanState, WEAK_FLAGGED } from './human.ts';
+import { annotationCount } from './annotations.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -23,6 +24,8 @@ export function webRoot(): string {
 function runDir(id: string): string {
   return join(runsRoot(), id);
 }
+/** The folder of a run. Callers check the id against RUN_ID_RE first. */
+export const runPath = runDir;
 
 type Listener = (e: WoaEvent) => void;
 const subscribers = new Map<string, Set<Listener>>();
@@ -121,6 +124,14 @@ export class RunHandle {
     for (const n of notes) if (n.verdict) this.verdicts.set(n.noteId, n.verdict);
   }
 
+  /** adds one model call to the run's token totals (the totals are saved with the next event) */
+  addUsage(inputTokens: number | undefined, outputTokens: number | undefined): void {
+    const u = (this.run.usage ??= { inputTokens: 0, outputTokens: 0, calls: 0 });
+    u.inputTokens += inputTokens && inputTokens > 0 ? Math.round(inputTokens) : 0;
+    u.outputTokens += outputTokens && outputTokens > 0 ? Math.round(outputTokens) : 0;
+    u.calls++;
+  }
+
   saveRun(): void {
     writeJsonAtomic(join(this.dir, 'run.json'), this.run);
   }
@@ -151,7 +162,7 @@ export function titleOfReport(text: string): string | null {
   return m ? m[1].trim() || null : null;
 }
 
-export function createRun(o: { task: string; maxRounds: number; maxMinutes: number; mock: boolean; model: string; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string }): RunHandle {
+export function createRun(o: { task: string; maxRounds: number; maxMinutes: number; mock: boolean; model: string; provider?: string; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string }): RunHandle {
   const id = newId();
   const run: Run = {
     id,
@@ -164,6 +175,8 @@ export function createRun(o: { task: string; maxRounds: number; maxMinutes: numb
     maxMinutes: o.maxMinutes,
     mock: o.mock,
     model: o.model,
+    ...(o.provider ? { provider: o.provider } : {}),
+    usage: { inputTokens: 0, outputTokens: 0, calls: 0 },
     round: 0,
     lastScore: null,
     eventCount: 0,
@@ -252,7 +265,8 @@ export function listRuns(): Run[] {
   const runs: Run[] = [];
   for (const n of names) {
     const r = getRun(n);
-    if (r) runs.push(r);
+    // a copy: the live run object is the one that is saved to run.json, and the count is not part of it
+    if (r) runs.push({ ...r, annotationCount: annotationCount(runDir(r.id)) });
   }
   runs.sort((a, b) => (a.startedAt < b.startedAt ? 1 : a.startedAt > b.startedAt ? -1 : a.id < b.id ? 1 : -1));
   return runs;
@@ -309,6 +323,7 @@ export function serializeNote(n: Note): string {
   if (n.weakReasons?.length) head.push(`- weakReasons: ${n.weakReasons.map((r) => oneLine(r, 80)).join('; ')}`);
   if (n.quote) head.push(`- quote: ${oneLine(n.quote, 400)}`);
   if (n.quoteVerified !== undefined) head.push(`- quoteVerified: ${n.quoteVerified}`);
+  if (n.followupOf) head.push(`- followupOf: ${n.followupOf}`);
   if (n.verdict) head.push(`- verdict: ${n.verdict}`);
   if (n.reason) head.push(`- reason: ${n.reason}`);
   return head.join('\n') + '\n\n' + n.body.trim() + '\n';
@@ -344,6 +359,7 @@ export function parseNote(text: string, fallbackId = ''): Note {
     ...(meta.pinned === 'true' ? { pinned: true } : {}),
     ...(meta.quote ? { quote: meta.quote } : {}),
     ...(meta.quoteVerified === 'true' || meta.quoteVerified === 'false' ? { quoteVerified: meta.quoteVerified === 'true' } : {}),
+    ...(/^n\d{3,}$/.test(meta.followupOf ?? '') ? { followupOf: meta.followupOf } : {}),
     verdict: v === 'keep' || v === 'weak' || v === 'reject' ? v : null,
     ...(meta.weakReasons ? { weakReasons: meta.weakReasons.split(/\s*;\s*/).filter(Boolean) } : {}),
     reason: meta.reason ? meta.reason : null,
@@ -353,7 +369,7 @@ export function parseNote(text: string, fallbackId = ''): Note {
 
 export function addNote(
   h: RunHandle,
-  n: { title: string; url: string; by: string; round: number; body: string; lens?: string | null; sourceType?: SourceType | null; published?: string | null; vendorClaim?: boolean; quote?: string; quoteVerified?: boolean },
+  n: { title: string; url: string; by: string; round: number; body: string; lens?: string | null; sourceType?: SourceType | null; published?: string | null; vendorClaim?: boolean; quote?: string; quoteVerified?: boolean; followupOf?: string },
 ): Note {
   const noteId = 'n' + String(++h.noteSeq).padStart(3, '0');
   const note: Note = {
@@ -368,6 +384,7 @@ export function addNote(
     ...(n.vendorClaim ? { vendorClaim: true } : {}),
     ...(n.quote ? { quote: oneLine(n.quote, 400) } : {}),
     quoteVerified: n.quoteVerified ?? true,
+    ...(n.followupOf && /^n\d{3,}$/.test(n.followupOf) ? { followupOf: n.followupOf } : {}),
     verdict: null,
     reason: null,
     body: n.body.trim().slice(0, 4000),

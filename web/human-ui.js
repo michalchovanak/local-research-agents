@@ -19,7 +19,7 @@ export function targetLabel(t) {
  */
 export function commentBox(o) {
   const showTags = o.tags !== false;
-  const form = h('form', 'cbox');
+  const form = h('form', o.chat ? 'cbox cbox--chat' : 'cbox');
   form.noValidate = true;
   let tag = null;
   let busy = false;
@@ -50,12 +50,21 @@ export function commentBox(o) {
   send.append(h('span', 'btn-label', o.submit || 'Send'));
   const msg = h('p', 'cbox-msg');
   msg.setAttribute('role', 'status');
-  foot.append(send, msg);
-  form.append(ta, foot);
+  if (o.chat) {
+    const field = h('div', 'cbox-field');
+    ta.rows = 1;
+    field.append(ta, send);
+    msg.textContent = o.hint || '';
+    form.append(field, msg);
+    ta.addEventListener('input', () => { sync(); if (msg.className !== 'cbox-msg') { msg.className = 'cbox-msg'; msg.textContent = o.hint || ''; } });
+  } else {
+    foot.append(send, msg);
+    form.append(ta, foot);
+  }
 
   function sync() {
     for (const [t, b] of chips) b.setAttribute('aria-pressed', String(tag === t));
-    send.disabled = busy;
+    send.disabled = busy || (!!o.chat && !ta.value.trim());
     ta.disabled = busy;
   }
   sync();
@@ -73,6 +82,7 @@ export function commentBox(o) {
       const input = await human.comment(o.runId, o.target, tag, text);
       ta.value = '';
       tag = null;
+      msg.className = 'cbox-msg cbox-msg--ok';
       msg.textContent = 'Sent. The editor reads it at the next checkpoint.';
       announce('Sent. The editor reads it at the next checkpoint.');
       busy = false;

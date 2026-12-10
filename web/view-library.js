@@ -1,6 +1,8 @@
 // LIBRARY: every run that has a report, newest first, with search, a status filter and row actions.
 import { h, icon, btn, link, iconBtn, iconLink, api, store, subscribe, refreshRuns, announce, confirmDialog, headline, stateBox, runTitle, runDuration, fmtDate, fmtDuration, fmtNum, hasReport, depthParts, runStatusTag } from './core.js';
 
+import './annot-icons.js';
+
 let root = null;
 let ui = null;
 let query = '';
@@ -61,6 +63,25 @@ function build() {
 
 function sortRuns(list) {
   return list.slice().sort((a, b) => (Date.parse(b.startedAt) || 0) - (Date.parse(a.startedAt) || 0));
+}
+
+// Column sorting (click a heading; click it again to reverse). Newest first is the default; rows without a value go last.
+const SORTS = {
+  Report: { get: (r) => runTitle(r).toLowerCase(), first: 1 },
+  Date: { get: (r) => Date.parse(r.startedAt) || null, first: -1 },
+  Duration: { get: (r) => (r.status === 'running' ? null : runDuration(r) ?? null), first: -1 },
+  Notes: { get: (r) => (typeof r.noteCount === 'number' ? r.noteCount : null), first: -1 },
+  Score: { get: (r) => (r.lastScore != null ? r.lastScore : null), first: -1 },
+};
+let sortBy = { col: 'Date', dir: -1 };
+
+function sorted(list) {
+  const s = SORTS[sortBy.col];
+  return list.slice().sort((a, b) => {
+    const x = s.get(a), y = s.get(b);
+    if (x == null || y == null) return (x == null) - (y == null);
+    return (x < y ? -1 : x > y ? 1 : 0) * sortBy.dir;
+  });
 }
 
 function renderChips(withReport) {
@@ -139,15 +160,30 @@ function table(list, caption, reports) {
   t.append(h('caption', 'sr', caption));
   const hr = h('tr');
   for (const c of ['Report', 'Date', 'Depth', 'Duration', 'Notes', 'Score', 'Status', 'Actions']) {
-    const th = h('th', c === 'Actions' ? 'sr' : (c === 'Notes' || c === 'Score' ? 'num' : ''), c);
+    const th = h('th', c === 'Actions' ? 'sr' : (c === 'Notes' || c === 'Score' ? 'num' : ''));
     th.scope = 'col';
+    if (SORTS[c]) {
+      const on = sortBy.col === c;
+      th.setAttribute('aria-sort', on ? (sortBy.dir > 0 ? 'ascending' : 'descending') : 'none');
+      const b = h('button', 'thsort', c);
+      b.type = 'button';
+      b.title = 'Sort by ' + c.toLowerCase();
+      b.dataset.sort = c;
+      b.addEventListener('click', () => {
+        sortBy = on ? { col: c, dir: -sortBy.dir } : { col: c, dir: SORTS[c].first };
+        update();
+        const again = ui.body.querySelector(`.thsort[data-sort="${c}"]`);
+        if (again) again.focus();
+      });
+      th.append(b);
+    } else th.textContent = c;
     hr.append(th);
   }
   const thead = h('thead');
   thead.append(hr);
   t.append(thead);
   const tb = h('tbody');
-  for (const r of list) tb.append(row(r, reports));
+  for (const r of sorted(list)) tb.append(row(r, reports));
   t.append(tb);
   return t;
 }
@@ -163,6 +199,14 @@ function row(r, reports) {
   first.append(open);
   if (r.model) first.append(h('span', 'lsub', r.model + (r.mock ? ' · mock' : '')));
   else if (r.mock) first.append(h('span', 'lsub', 'Mock run'));
+  if (reports && r.annotationCount > 0) {
+    const n = r.annotationCount;
+    const m = h('span', 'annmark');
+    m.title = `You added ${n} ${n === 1 ? 'highlight or note' : 'highlights and notes'} to this report`;
+    m.append(icon('note'), h('span', '', String(n)));
+    m.append(h('span', 'sr', n === 1 ? ' highlight or note' : ' highlights and notes'));
+    first.append(m);
+  }
   tr.append(first);
   tr.append(cell('Date', fmtDate(r.startedAt)));
   const d = depthParts(r);

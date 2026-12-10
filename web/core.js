@@ -95,6 +95,9 @@ export const store = {
   config: null,
   modelState: null,
   services: null,
+  providers: null, // GET /api/providers: { active: { provider, model }, providers: [...] }
+  providerModels: {}, // id -> { models: [{id}], loading, error }
+  settings: null, // GET /api/settings: { file, agents, limits, settings: { KEY: { value, default, apply, locked, ... } }, runActive }
   // set by the live view so the sidebar can show speed and enable/disable controls
   live: { runId: null, status: 'idle', usage: null },
 };
@@ -129,7 +132,41 @@ export async function refreshConfig() {
   notify();
 }
 
+export async function refreshProviders() {
+  try { store.providers = await (await api('/providers')).json(); } catch { /* keep the last answer */ }
+  notify();
+}
+
+export async function refreshSettings() {
+  try { store.settings = await (await api('/settings')).json(); } catch { /* keep the last answer */ }
+  notify();
+}
+
+export const activeProvider = () => (store.providers && store.providers.active && store.providers.active.provider) || 'local';
+export const activeModel = () => (store.providers && store.providers.active && store.providers.active.model) || '';
+export const providerInfo = (id) => (store.providers && store.providers.providers.find((p) => p.id === id)) || null;
+export const providerLabel = (id) => { const p = providerInfo(id); return p ? p.label : id === 'openai' ? 'OpenAI' : id === 'gemini' ? 'Gemini' : id === 'anthropic' ? 'Claude' : String(id); };
+export const isCloud = (id) => id === 'openai' || id === 'gemini' || id === 'anthropic';
+
+/** The one sentence that says where the research goes. Shown whenever a cloud provider is in use. */
+export function cloudNotice(id, model) {
+  const l = providerLabel(id);
+  return `Using ${l}${model ? ' · ' + model : ''}. Your task, the pages the team reads and its notes are sent to ${l}, and usage is billed to your key.`;
+}
+
+/** "12.3k in · 4.5k out · 23 calls", or '' when nothing was counted. */
+export function usageText(u) {
+  if (!u) return '';
+  const inT = Number(u.inputTokens ?? u.promptTokens) || 0;
+  const outT = Number(u.outputTokens ?? u.completionTokens) || 0;
+  const calls = Number(u.calls) || 0;
+  if (!calls && !inT && !outT) return '';
+  const k = (n) => (n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n));
+  return `${k(inT)} in · ${k(outT)} out · ${calls} ${calls === 1 ? 'call' : 'calls'}`;
+}
+
 export async function refreshModel() {
+  if (activeProvider() !== 'local') return; // a cloud provider is active: LM Studio is left alone
   try { store.modelState = await (await api('/model')).json(); store.modelError = ''; store.offline = false; }
   catch (e) {
     if (e.network) { store.offline = true; store.modelState = null; store.modelError = e.message; }
@@ -236,7 +273,7 @@ export function statusTag(status, reason) {
     case 'done': return { label: 'Done', tone: 'green' };
     case 'max_rounds': return { label: 'Round limit', tone: 'orange' };
     case 'max_time': return { label: 'Time limit', tone: 'orange' };
-    case 'stopped': return { label: 'Stopped', tone: 'orange' };
+    case 'stopped': return { label: 'Stopped', tone: 'gray' };
     case 'error': return { label: 'Error', tone: 'red' };
     default: return { label: reason || 'Finished', tone: 'orange' };
   }

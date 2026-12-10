@@ -36,6 +36,8 @@ export interface HumanQuestion {
   why: string;
   assumption: string;
   options: string[];
+  /** 'lookup': a public fact the team searched for and could not find (it says so); 'you': something only the requester knows */
+  kind?: 'you' | 'lookup';
   status: 'open' | 'answered' | 'skipped';
   answer?: string;
 }
@@ -325,6 +327,7 @@ export class HumanState {
             why: String(d.why ?? ''),
             assumption: String(d.assumption ?? ''),
             options: Array.isArray(d.options) ? d.options.map(String) : [],
+            ...(d.kind === 'lookup' ? { kind: 'lookup' as const } : {}),
             status: 'open',
           });
         }
@@ -443,6 +446,7 @@ export interface RawAsked {
   why?: unknown;
   assumption?: unknown;
   options?: unknown;
+  kind?: unknown;
 }
 
 /**
@@ -450,9 +454,25 @@ export interface RawAsked {
  * run), no repeat of a question asked, answered or skipped before, none whose answer is already in the facts or the task,
  * each with an assumption. Returns the clean questions in order.
  */
-export function validateAsked(raw: RawAsked[], state: HumanState, task: string, max = MAX_OPEN_QUESTIONS): { question: string; why: string; assumption: string; options: string[] }[] {
+/** A question about the world (a price, a feature, a public number) and not about the requester: the scouts can search for it. */
+export function looksPublic(question: string): boolean {
+  if (/\b(you|your|yours|you're)\b/i.test(question)) return false;
+  return /\b(price|prices|pricing|cost|costs|fee|fees|subscription|how much (does|do|is|are)|market share|how many (users|customers|companies))\b/i.test(question);
+}
+
+export interface CleanAsked {
+  question: string;
+  why: string;
+  assumption: string;
+  options: string[];
+  kind: 'you' | 'lookup';
+}
+
+export const LOOKUP_WHY = 'We searched for this and found no reliable answer.';
+
+export function validateAsked(raw: RawAsked[], state: HumanState, task: string, max = MAX_OPEN_QUESTIONS, phase: 'intake' | 'round' | 'verdict' = 'round'): CleanAsked[] {
   const room = Math.min(max, MAX_OPEN_QUESTIONS - state.openQuestions().length, MAX_QUESTIONS_PER_RUN - state.questions.length);
-  const out: { question: string; why: string; assumption: string; options: string[] }[] = [];
+  const out: CleanAsked[] = [];
   if (room <= 0) return out;
   const have = [task, ...state.facts.map((f) => f.text)];
   for (const r of raw) {
@@ -463,8 +483,11 @@ export function validateAsked(raw: RawAsked[], state: HumanState, task: string, 
     if (question.length < 8 || !assumption) continue;
     if (state.questions.some((q) => sameQuestion(q.question, question)) || out.some((q) => sameQuestion(q.question, question))) continue;
     if (alreadyAnswered(question, have)) continue;
+    const kind: 'you' | 'lookup' = /lookup|public|search/i.test(String(r.kind ?? '')) || looksPublic(question) ? 'lookup' : 'you';
+    // a public fact is the scouts' job: before the research has started nobody has searched for it yet, so it is never asked
+    if (kind === 'lookup' && phase === 'intake') continue;
     const options = (Array.isArray(r.options) ? r.options : []).map((o) => oneLine(o, 60)).filter(Boolean).filter((o, i, a) => a.indexOf(o) === i).slice(0, 4);
-    out.push({ question, why: why || 'The answer changes which tools and steps we recommend.', assumption, options });
+    out.push({ question, why: why || (kind === 'lookup' ? LOOKUP_WHY : 'The answer changes which tools and steps we recommend.'), assumption, options, kind });
   }
   return out;
 }

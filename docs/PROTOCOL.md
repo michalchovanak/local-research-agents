@@ -33,6 +33,8 @@ runs/<runId>/drawer/<noteId>.md
 runs/<runId>/report.md
 runs/<runId>/report.recomposed.md  optional, written by scripts/recompose.ts only
 runs/<runId>/sections.json  section cache of the report writer (see "Section cache")
+runs/<runId>/annotations.json  the reader's own highlights and notes (see "Your notes on a report")
+runs/<runId>/notes.md       the same as a readable Markdown file, regenerated on every change
 ```
 
 `runs/` is git-ignored. `runId` is `YYYYMMDD-HHMMSS-<4 hex>`.
@@ -50,16 +52,26 @@ runs/<runId>/sections.json  section cache of the report writer (see "Section cac
 | `WOA_MANAGED` | unset | `1` turns on managed mode (see "Managed mode"); off by default |
 | `WOA_SEARXNG_CONTAINER` | `woa-searxng` | name of the existing Docker container managed mode starts and stops |
 | `WOA_DOCKER_BIN` | `docker` | docker binary used by managed mode |
-| `WOA_CONFIG` | `<project>/woa.config` | optional env-style file read in managed mode |
+| `WOA_CONFIG` | `<project>/woa.config` | optional env-style file: read at start-up in managed mode and written by the Settings page (see "Settings"). Setting it also makes a non-managed server re-read the file at the start of each run |
 | `WOA_MOCK` | unset | `1` forces the mock provider for every run |
 | `WOA_PAGES_PER_QUESTION` | `4` | pages a scout fetches and reads per question (`PAGES_PER_QUESTION`, 1 to 15) |
 | `WOA_QUERIES_PER_QUESTION` | `3` | search queries per question (`QUERIES_PER_QUESTION`, 1 to 6) |
 | `WOA_LEAD_FOLLOWUPS` | `2` | lead follow-ups per scout and round (`LEAD_FOLLOWUPS`, 0 to 6) |
+| `WOA_FOLLOWUPS` | `2` | follow-up questions per scout and round, 0 to 2; `0` turns the step off (see "Follow-up questions"). Also an allowed `woa.config` key |
+| `WOA_MODERATOR` | `1` | `0` (or `off`, `false`, `no`) turns off the moderator for unused notes (see "Moderator"). Also an allowed `woa.config` key |
 | `WOA_PARALLEL` | `2` | concurrent LLM lanes, 1 to 4 (see "Concurrency"); `1` = fully sequential, exactly as before. Also an allowed `woa.config` key |
 | `WOA_HUMAN_NAME` | `You` | display name of the human participant (`run.started.data.human.name`). Also an allowed `woa.config` key |
 | `WOA_INTAKE_WAIT` | `120` (`0` for `overnight`) | seconds the engine waits for the answers to the intake questions (0..600); `POST /api/runs` `intakeWaitSec` wins. Also an allowed `woa.config` key |
 | `WOA_MOCK_ASK` | unset | `1` makes the mock provider ask the requester questions (see "Human in the loop"); without it the mock asks nothing |
-| `WOA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra free search sources by lens (see "Extra search sources"); `none` disables them |
+| `WOA_PROVIDER` | `local` | `local`, `openai`, `gemini` or `anthropic`; used until the page saves a choice. Also an allowed `woa.config` key (with `WOA_MODEL`) |
+| `WOA_OPENAI_URL` | `https://api.openai.com/v1` | OpenAI base URL |
+| `WOA_GEMINI_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` | Gemini OpenAI-compatible base URL |
+| `WOA_ANTHROPIC_URL` | `https://api.anthropic.com/v1` | Anthropic Messages API base URL |
+| `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY` | unset | provider keys; they win over a stored key and cannot be changed from the page |
+| `WOA_KEYSTORE` | unset | `file` forces the key file instead of the macOS Keychain |
+| `WOA_KEYS_FILE` | `~/.config/local-research-agents/keys.json` | key file path (also turns the Keychain off) |
+| `WOA_RETRY_MAX`, `WOA_RETRY_BASE_MS` | `3`, `1000` | retries for 429 and 5xx answers from a cloud provider |
+| `WOA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra free search sources by lens (see "Extra search sources"); `none` disables them. Also an allowed `woa.config` key |
 
 ## Agents
 
@@ -219,7 +231,7 @@ contexts of the requests in flight must fit into it (32768 tokens by default), a
       repeats an existing note (...)`, `a note on this page already exists (nXXX)`. The page reader saves a note whenever the
       page holds at least one concrete, attributable fact, figure, quote or named position relevant to the TASK (not only
       to the narrow question). There is no per-scout note cap.
-   After its questions each scout runs its **lead follow-ups** (below) and then sums up in one LLM call
+   After its questions each scout runs its **lead follow-ups** (below), then its **follow-up questions** (below), and then sums up in one LLM call
    (2 to 4 sentences, plus counts of notes, pages without a note and failed fetches) for the table.
    - **Search result filter** (engine, no LLM call): URLs already fetched in this run are dropped (compared after dropping
      the fragment, a trailing slash, `utm_*` parameters, `www.` and the http/https difference), at most 2 results per
@@ -235,6 +247,21 @@ contexts of the requests in flight must fit into it (32768 tokens by default), a
      to `PAGES_PER_LEAD` (2) pages, preferring results that mention the name; no LLM call picks them. One hop only: leads
      found by the follow-up are not followed in this round. The note gets the lens of the note that produced the lead.
      No leads, no follow-up.
+   - **Follow-up questions** (`src/engine/followups.ts`; different from the lead follow-ups above, which turn a name into a
+     page): after its planned questions a scout asks the model once for questions that build on what it just learned. The
+     call sees the notes this scout saved in this round (wrapped as untrusted text), the task and every question asked so
+     far in the run, and answers `[{fromNote, question}]`. The engine keeps a question only if it names one of the
+     scout's own notes of this round, is 15 to 300 characters, can be answered by a web search (no question about a
+     future price, a private opinion or a yes/no on the future) and is not a near-duplicate of a question already asked
+     (shared content words, ignoring the words of the task: at least 2 shared and 60% of the shorter question; the
+     check also covers the other scout's follow-ups). At most `WOA_FOLLOWUPS` (default 2, hard cap 2) are kept per scout
+     and round. They go through the normal scout path (queries, pick, page reader) in the same round, with the lens of the
+     triggering note, and the notes they save carry `followupOf: <noteId>` (note file header `- followupOf: nXXX`,
+     `note.saved.data.followupOf`). One level only: follow-up runs ask for no further follow-ups.
+     **Not asked** when the limit is 0, when the scout saved no note this round, when less than 25% of the time budget is
+     left (`FOLLOWUP_MIN_TIME_LEFT`), or when the model call fails or answers nothing usable (the round simply goes on).
+     Both scouts' lanes (also with `WOA_PARALLEL=1`) run this inside their own lane. Cost: one extra model call per scout
+     and round, plus the normal calls of the researched questions (queries, pick, one page-reader call per page).
    - **Extra search sources** (free, no key, fixed public hosts, plain HTTPS GET through the same sandboxed helper as
      `fetch_page`, so private-address protection and redirect handling apply; only the query string is sent). Chosen by
      lens and by `WOA_EXTRA_SOURCES`: `arxiv` (research, technology; `export.arxiv.org/api/query`, newest first, Atom
@@ -330,6 +357,31 @@ contexts of the requests in flight must fit into it (32768 tokens by default), a
    (`a|n001:keep,n003:weak`). In a later round, if the outline yields the same key, the text is reused without an LLM
    call (`report.section` has `cached: true`). The recommendation and "What we could not find out" are never cached.
    Placeholders are never cached. A section revised after the reader's pass replaces its cached text.
+
+   **Repeated sentences** (`src/engine/dedup.ts`, no model call): after the sections are written, and again after the
+   reader's revision, a sentence in a later section is removed when it repeats one in an earlier section: its citation set
+   is non-empty and contained in the earlier sentence's, at least 6 content words, at least 85% of its content words
+   (lower-case, stopwords dropped, a plural "s" cut off) appear in the earlier sentence (below that, rewordings that
+   add a real detail survive; at or above it the sentence adds nothing), every number in it also appears in the earlier
+   sentence, and both agree on negation. Never touched: the Recommendation, Sources, the glossary, "What we could not
+   find out", headings, tables and code. Never left behind: an empty section or list item (each keeps at least one
+   sentence), a list lead-in ending in a colon, numbering of a numbered list. Citation spacing and list formatting are
+   kept. The result is computed from the text as written, so the section cache (which holds the written text) never gets
+   shortened text and nothing is rewritten because of the pass. Event `report.deduped`.
+   **Moderator** (`src/engine/moderator.ts`, `WOA_MODERATOR`): after the draft is assembled and before the reader, the
+   engine lists the usable (`keep`/`weak`) notes the draft does not cite. If there are none, nothing happens (no call, no
+   event). Otherwise the skeptic makes one model call (task, section headings, the newest 15 of those notes as untrusted
+   text) and picks up to 3. Each pick is a new fact, a contradiction or an undrawn consequence, with an existing section
+   (never the Recommendation or "What we could not find out") or `new`, and a one-line reason. The engine validates the ids
+   (they must be in the uncited set, each once), the section names (a `new` section only while the report has fewer than
+   `MAX_SECTIONS` (8) sections, else the section of the note's lens, else the note becomes an open thread). The editor
+   rewrites only those sections with the normal section writer; the picked notes are added as hints and the section must
+   cite them, a contradiction is written as a stated disagreement between sources. A rewrite that does not cite its picked
+   notes is thrown away. The skeptic says the result at the table. Notes that were picked but not placed and notes the
+   model listed as "later" become **open threads** (at most 5) passed to the editor's next-round planning. Skipped when
+   less than 10% of the time is left. Any failure is swallowed: event `notes.unused` with `failed: true`, the draft is
+   unchanged, the round goes on. Cost: one model call per round when something is uncited, plus one section call per
+   rewritten section (at most 3).
 5. **Reader** – after the editor writes the report, Nora (`reader`) reads it as someone who has never
    heard of the topic and returns JSON `{terms: [{term, explanation}], unclear: [string]}`: every technical
    term, product name, acronym or piece of jargon a newcomer would not know, each explained in one or two
@@ -416,15 +468,18 @@ caused by one agent.
 | `tool.result` | yes | `{ tool, ok, summary }` |
 | `note.saved` | yes | `{ noteId, title, url, summary, lens, sourceType, published, vendorClaim, quoteVerified }` (`quoteVerified`: boolean, absent in old logs, see "Quote check"; `vendorClaim`: boolean, optional for old logs; `lens`: lens id; `sourceType`: `primary`\|`publication`\|`aggregator`\|`other`; `published`: `YYYY`, `YYYY-MM`, `YYYY-MM-DD` or `null`) |
 | `note.reviewed` | yes | `{ noteId, verdict: "keep"\|"weak"\|"reject", reason, weakReasons?: string[] }` (`weakReasons` lists the flags that made the note weak, `[]` otherwise; absent in old logs) |
-| `report.section` | `editor` | `{ round, heading, noteIds: string[], cached: boolean }` one per section (the recommendation included, `noteIds: []`) when the editor starts it, in report order; `cached: true` = the text is reused from the section cache without an LLM call. Absent in old logs (clients ignore unknown events). The feed shows "writes section: ..." / "reuses section: ..." |
+| `report.section` | `editor` | `{ round, heading, noteIds: string[], cached: boolean, moderator?: true }` one per section (the recommendation included, `noteIds: []`) when the editor starts it, in report order; `cached: true` = the text is reused from the section cache without an LLM call. Absent in old logs (clients ignore unknown events). The feed shows "writes section: ..." / "reuses section: ..." |
 | `report.section.done` | `editor` | `{ round, heading, ok }` additive: a section announced with `cached: false` (the recommendation too) is finished; `ok: false` = it became the placeholder. With concurrent sections several are open at once and this event, not the next `report.section`, ends one. Absent in older logs |
+| `followup.asked` | scout | `{ round, question, lens, fromNoteId }` one per follow-up question, before its research starts; the notes saved for it have `followupOf` = `fromNoteId` on `note.saved` and in the note file |
+| `report.deduped` | `editor` | `{ round, stage: "draft"\|"moderated"\|"revised", removed, sections: [{ heading, removed }] }` repeated sentences removed from the report (only emitted when `removed > 0`; later stages count what earlier stages already removed from the same section) |
+| `notes.unused` | `skeptic` | `{ round, uncited, picked: [{ noteId, kind: "fact"\|"contradiction"\|"consequence", section, isNew, reason, placed }], placed, later: string[], failed?: true }` (`later`: ids the model found relevant but not worth a rewrite; they and the unplaced picks become open threads) result of the moderator; absent when nothing was uncited or `WOA_MODERATOR=0` |
 | `report.updated` | yes | `{ version, chars }` (emitted twice per round when the reader ran: the assembled draft, then the revised report with glossary; once when the reader failed) |
 | `report.reviewed` | `reader` | `{ round, terms: [{term, explanation}], unclear: string[] }` (only when the reader returned usable JSON) |
 | `judge.verdict` | yes | `{ round, score, done, missing: string[], lensesCovered: string[] }` (lenses the report draws on, in lens order) |
 | `llm.usage` | yes | `{ model, promptTokens, completionTokens, ms, tokensPerSec }` one per real LLM call (never from the mock provider). `agent` is the caller (the page-reader call counts as the scout; plan/next/outline/section/recommendation/revision as `editor`). `ms` is wall-clock time of the whole request, `tokensPerSec = completionTokens / (ms/1000)` rounded to 1 decimal, so it includes prompt processing time. `promptTokens` is `0` when the server did not report it. `concurrent` (additive, only when above 1) is the most requests of the engine that were in flight at once while this one ran; `tokensPerSec` is always per request. Omitted when the server reported no completion tokens. Not shown in the feed. |
 | `human.context` | – | `{ facts: [{ id: "c001", text }] }` right after `run.started` when the run was started with `context` |
 | `human.carried` | – | `{ from, facts, questions, inputs, instructions }` right after `run.started` of a continued run: what it takes over from the old run (additive, see "Human in the loop") |
-| `human.asked` | `editor` or `judge` | `{ id: "q001", by, round, question, why, assumption, options: string[] }` |
+| `human.asked` | `editor` or `judge` | `{ id: "q001", by, round, question, why, assumption, options: string[], kind?: "lookup" }` (`kind: "lookup"`: a public fact the team searched for and could not find; never sent before the research starts) |
 | `human.answered` | – | `{ questionId, answer, factId, fact, round, by: "human" }` (`factId`/`fact`/`round`/`by` are additive: the fact the engine made from the answer) |
 | `human.skipped` | – | `{ questionId, by: "human" }` |
 | `human.waiting` | – | `{ until: ISO timestamp, reason: "intake" }` |
@@ -461,11 +516,19 @@ Clients must ignore unknown event types and unknown fields in `data`.
   "maxRounds": 6, "maxMinutes": 480, "mock": false, "model": "...",
   "round": 2, "lastScore": 5, "eventCount": 143,
   "depth": null, "title": null, "noteCount": 0, "usableNoteCount": 0, "pagesRead": 0, "reportChars": 0,
-  "context": null, "intakeWaitSec": 120 }
+  "context": null, "intakeWaitSec": 120,
+  "provider": "local" | "openai" | "gemini" | "anthropic" | "mock" | null,
+  "usage": { "inputTokens": 0, "outputTokens": 0, "calls": 0 } }
 ```
+
+`provider` and `model` are set when the run starts (`run.started.data.provider` too). `usage` is summed over every model call of
+the run, local runs included. No money is computed.
 
 `GET /api/runs/:id` adds the human state, always rebuilt from the event log: `context` (string or null), `facts`, `questions`,
 `inputs`, `waiting` (see "Human in the loop"). `continuedFrom` (run id) is present on a continued run.
+
+`annotationCount` (additive, only in `GET /api/runs` and `GET /api/runs/:id`, never saved in `run.json`) is the number of highlights and
+notes the reader added, the note on the whole report counting as one.
 
 Library fields (additive, maintained by the engine and persisted in `run.json`; every run in `GET /api/runs` has them):
 `depth` (`"quick"`, `"standard"`, `"overnight"` or `null`), `title` (the `# ` title of the report, `null` until a
@@ -488,6 +551,7 @@ report exists), `noteCount` (all notes), `usableNoteCount` (notes with verdict `
 - sourceType: primary      (primary | publication | aggregator | other; absent in old notes)
 - published: 2026-03-14    (YYYY, YYYY-MM or YYYY-MM-DD; "unknown" when not found)
 - vendorClaim: true        (only written when true; absent otherwise)
+- followupOf: n001         (only for notes found by a follow-up question: the note that raised it)
 - quote: ...               (one line; only when the page reader's quote was found in the page text)
 - quoteVerified: true      (true | false; absent in old notes)
 - flagged: true            (only when the requester tagged the note weak-source)
@@ -507,7 +571,14 @@ All JSON unless noted. Errors: `{ "error": "message" }` with a 4xx/5xx status.
 | Method & path | Body / query | Response |
 |---|---|---|
 | `GET /api/config` | | `{ llmUrl, model, search, mockForced, llmReachable }`; `search` is the provider in effect now (`ddg` or `searxng`) |
+| `GET /api/providers` | | `{ active: { provider, model }, providers: [{ id, label, cloud, configured, source: "env"\|"store"\|null, hint, envVar, keyUrl, acknowledged }] }`; `hint` is `••••` plus the last 4 characters, never the key |
+| `PUT /api/providers/:id/key` | `{ key }` | `200` status of that provider. The key is checked against the provider's list-models endpoint first and stored only if accepted (`422` rejected, `502` provider unreachable, `409` key comes from the environment) |
+| `DELETE /api/providers/:id/key` | | `200` status; `409` for an environment key |
+| `GET /api/providers/:id/models` | | `{ models: string[] }` from the provider's list-models endpoint, cached for 5 minutes |
+| `POST /api/providers/active` | `{ provider, model }` | `200`; `400` for an unknown provider, a cloud provider with no key, or a missing model |
 | `GET /api/services` | | `ServicesState` (see "Managed mode") |
+| `GET /api/settings` | | The settings the Settings page can change (see "Settings"): `{ file: { name, exists, read }, agents: [{ id, role, defaultName }], limits, settings: { KEY: { value, default, apply: "next-run"\|"restart", source: "env"\|"file"\|"default", locked, lockedReason?, pendingRestart } }, runActive }`. `403` for a foreign `Origin` / `Host` |
+| `PUT /api/settings` | `{ settings: { KEY: value \| null, ... } }` | The same snapshot after writing. All values are validated first and nothing is written if one is wrong: `400` for an unknown key or a bad value, `409` for a setting locked by the environment or while a run is active, `403` foreign origin, `405` other methods. `null` puts a setting back to its default (the line leaves the file) |
 | `POST /api/shutdown` | | `202 { ok, stopping }`; managed mode only (`409` otherwise); `403` for a foreign `Origin` |
 | `GET /api/runs` | | `Run[]`, newest first |
 | `POST /api/runs` | `{ task, depth?, maxRounds?, maxMinutes?, mock?, context?, intakeWaitSec? }` | `201 Run`; `409` if a run is active; `400` if task empty or `depth` is not one of the presets. `depth` presets: `quick` = 2 rounds / 45 min, `standard` = 4 / 150, `overnight` = 8 / 480; explicit `maxRounds` / `maxMinutes` win; without `depth` the defaults are 6 / 480 and `depth` is `null` |
@@ -520,6 +591,10 @@ All JSON unless noted. Errors: `{ "error": "message" }` with a 4xx/5xx status.
 | `GET /api/runs/:id/stream` | `?since=<seq>` or `Last-Event-ID` | SSE |
 | `GET /api/runs/:id/notes` | | `Note[]` (without `body`) |
 | `GET /api/runs/:id/notes/:noteId` | | `Note` |
+| `GET /api/runs/:id/annotations` | | The reader's highlights and notes: `{ version, rev, updatedAt, reportNote, annotations: Annotation[], damaged }` (an empty document when there are none; see "Your notes on a report") |
+| `PUT /api/runs/:id/annotations` | `{ rev?, reportNote, annotations }` | `200` the saved document. Replaces the whole list. `400` for anything that fails the validation below, `403` foreign origin (same guard as `DELETE`), `404` unknown or malformed run id, `409 { error, current }` when `rev` is not the current one. Allowed on any run, also one that is still running |
+| `GET /api/runs/:id/my-notes.md` | `?download=1` | `text/markdown`: `notes.md`, built from the saved notes and the current report. With `download=1`: `attachment; filename="<slug>-my-notes.md"` |
+| `GET /api/runs/:id/report-with-notes.md` | `?download=1` | `text/markdown`: the report with `==highlights==` and `> Note:` quotes in place; `filename="<slug>-with-notes.md"` |
 | `GET /api/runs/:id/report` | `?download=1` | `text/markdown` (empty string if none yet); with `download=1` also `content-disposition: attachment; filename="<slug of the title, or the run id>.md"` |
 
 SSE: first replays stored events with `seq > since`, then pushes live ones. Each
@@ -529,6 +604,57 @@ comment line `: ping` is sent every 15 s. The stream stays open after `run.finis
 Only one run can be active at a time. If the server starts and finds a run with
 `status: "running"`, it marks it finished with reason `error`, message
 `"server restarted"`.
+
+## Settings (woa.config)
+
+The Settings page reads and writes a few settings through `GET` / `PUT /api/settings`. They live in `woa.config`
+(`WOA_CONFIG`, git-ignored, plain `KEY=VALUE`); the page never writes a secret there and never writes any other key.
+
+| Key | JSON value | Written as | Applies |
+|---|---|---|---|
+| `WOA_FOLLOWUPS` | integer 0..2 | `0`..`2` | next run |
+| `WOA_MODERATOR` | boolean | `1` / `0` | next run |
+| `WOA_PARALLEL` | integer 1..4 (the page uses 2 for on, 1 for off) | `1`..`4` | next run |
+| `WOA_AGENT_NAMES` | `{ "<agent id>": "name" }`, at most 24 characters, no quotes or commas; an empty name is the default; ids not sent stay as they are | `scout-a=Ada,...` (only names that differ from the default) | next run |
+| `WOA_HUMAN_NAME` | string, at most 40 characters, no quotes | the text (`You` removes the line) | next run |
+| `WOA_INTAKE_WAIT` | integer 0..600 | the number | next run |
+| `WOA_EXTRA_SOURCES` | boolean (`false` = `none`; `true` = all three, the line is removed) | `none` or removed | next run |
+| `WOA_SEARCH` | `"searxng"` or `"ddg"` | the text | after a restart: the search engine is chosen once, when the app starts its services |
+
+- **Precedence is unchanged.** A variable set in the environment before the app started wins over the file. Such a setting
+  is returned with `locked: true` and a `lockedReason`, and `PUT` refuses it with `409`. A key that the file itself supplied
+  to the environment is not locked.
+- **Next run, without a restart.** The engine reads these on every call, so a write also updates the environment of the running
+  server, and the file is re-read when a run starts (`POST /api/runs`, `POST /api/runs/:id/continue`) when the server reads the
+  file at all (managed mode, or `WOA_CONFIG` set), so editing `woa.config` by hand works too. `PUT` is refused with `409` while a run
+  is active, so a run never changes its own settings.
+- **After a restart.** `WOA_SEARCH` is saved but not applied: `pendingRestart` is `true` while the saved value differs from the one in use.
+- **The file.** A key that is there is changed in place; a repeated key keeps its first line; a removed value deletes the line; new keys
+  are appended. Comments, blank lines, unknown lines and line endings are kept. The file is written through a temporary file and a rename.
+  `file.name` is the file name only, never its folder. In a server that does not read the file (`file.read: false`) a change applies to
+  that process only.
+- Reads and writes check the same origin as `/api/providers`, because the answer shows how the app is set up.
+
+## Cloud providers
+
+Optional. `local` (LM Studio) stays the default and is unchanged. The other providers are `openai`, `gemini` (both OpenAI-style
+`/chat/completions`) and `anthropic` (Messages API adapter: system to top-level `system`, tool calls to `tool_use`, tool results to
+`tool_result` blocks in a user turn, `max_tokens` always set, `stop_reason` `max_tokens` and `refusal` handled, usage mapped).
+Anthropic is called over raw HTTP, not the SDK, because the project has no dependencies. Model lists are never hard-coded; they come
+from each provider's list-models endpoint.
+
+- **Keys.** Environment variable first, then the key store: the macOS login Keychain (service `local-research-agents`, account =
+  provider id, key passed on stdin so it is never in argv), else `keys.json` (file 0600, directory 0700). No key appears in any API
+  response (only `configured`, `source`, `hint`), event, `run.json`, note, report or log; provider error bodies are scrubbed.
+- **Routes.** All provider routes, GETs included, refuse a foreign `Origin`, `Sec-Fetch-Site: cross-site` and a non-local `Host`.
+- **Active choice.** `{ provider, model }` is saved in `settings.json` next to the key file (not secret). It also holds the providers
+  already acknowledged.
+- **First run.** `POST /api/runs` needs `cloudAck: true` the first time each cloud provider is used, else `409 { needsAck: true, provider }`.
+  A continuation keeps the provider and model of the original run.
+- **No LM Studio.** A cloud run, and managed-mode startup with a cloud provider active, never start or load anything in LM Studio;
+  `/api/config` then reports `llmReachable: null` and adds `provider`.
+- **Retries.** A 400 naming a parameter is retried once without it. 429 and 5xx are retried with backoff, honouring `retry-after`,
+  and stop at once on abort.
 
 ## Local model control (LM Studio)
 
@@ -719,3 +845,68 @@ notes apply at once). `POST /api/runs/:id/continue` starts a new run with `conti
 flags and pins), the section cache, facts, questions, writing instructions and the unresolved inputs (`human.carried`), numbers its
 rounds on from the old run, skips intake and begins with triage, then planning from the old judge's missing list.
 
+## Your notes on a report
+
+The reader's own annotations on a finished (or stopped, or still running) report: highlights with an optional note, notes on a section
+heading, and one note on the whole report. They are called `annotations` here and "Highlights" / "My notes" in the interface; they have nothing
+to do with the engine's `drawer/` notes (`n001`...) or with the requester comments of "Human in the loop". They are the reader's own file and
+never change the run, the log or the report.
+
+### Files
+
+`runs/<id>/annotations.json` is the source of truth. It is written atomically (temp file, then rename) and is deleted with the run.
+
+```json
+{ "version": 1, "rev": 7, "updatedAt": "2026-12-10T09:30:00.000Z",
+  "reportNote": "free text, at most 20000 characters",
+  "annotations": [
+    { "id": "amxguceiof845j4", "kind": "highlight", "colour": "yellow", "note": "who exactly?",
+      "anchor": { "quote": "small studios read a lot", "prefix": "Agents help ", "suffix": " of sources n001.",
+                  "heading": "Recommendation", "occurrence": 0 },
+      "createdAt": "2026-12-10T09:00:00.000Z", "updatedAt": "2026-12-10T09:20:00.000Z" },
+    { "id": "sec0000001", "kind": "section", "colour": "yellow", "note": "costs need numbers",
+      "anchor": { "heading": "What it costs and returns", "occurrence": 0 },
+      "createdAt": "...", "updatedAt": "..." } ] }
+```
+
+`runs/<id>/notes.md` is regenerated after every change (and when it is downloaded, because the report may have changed): the report's title, the
+task, the date, the note on the whole report, then every highlight (a blockquote, the note under it, the date) and every heading note under its
+section in document order, and last the section "Not found in this version of the report". It is a stand-alone document for any Markdown editor.
+Quotes keep citations as `[n001]`; everything the reader typed is escaped, so a `#` or `*` in a note stays text.
+
+### Validation (PUT)
+
+`reportNote` is a string of at most 20000 characters; `annotations` an array of at most 500. Each annotation: `id` 6 to 40 of `A-Za-z0-9_-`,
+unique; `kind` `"highlight"` or `"section"`; `colour` one of `yellow`, `green`, `blue`, `pink` (default `yellow`); `note` at most 5000 characters;
+`anchor.quote` 1 to 2000 characters (highlights only; whitespace alone is refused), `prefix` / `suffix` at most 120, `heading` at most 300
+(not empty for a section note), `occurrence` a whole number from 0 to 10000. Unknown fields are dropped and NUL characters removed.
+`createdAt` / `updatedAt` are the server's: a known id keeps its `createdAt`, and its `updatedAt` moves only when something about it changed.
+`rev` counts successful changes; a `PUT` that names a `rev` which is not the current one is refused with `409` and the current document, so two
+tabs cannot overwrite each other silently (the web client merges what is new on the other side and saves again). A request without `rev` always wins.
+A damaged `annotations.json` is read as empty (`damaged: true`) and moved to `annotations.damaged.json` by the next write.
+
+### Anchoring
+
+Nothing in the file is a DOM offset. A highlight is found again by its text (the idea of the W3C TextQuoteSelector), in the "model" of the
+report: the text of its paragraphs and list items, citation chips as their id (`n001`, or `you`), whitespace collapsed, one block per line,
+without headings and without the Sources section (`web/annot.js`, `web/annot-md.js`; the browser builds the same model from the page in
+`web/annot-dom.js`).
+
+1. The quote is looked for with whitespace and line breaks ignored (so a paragraph that was split or merged still matches), then with quote marks,
+   dashes and letter case ignored.
+2. With several candidates: the one in the section with the same heading, then the one whose text before and after matches most, then the
+   `occurrence` number.
+3. A quote found only in another section still resolves (`moved`). A quote that is not found is never guessed: the annotation stays in the file and is
+   listed as "not found in this version", in the side list and in both exports.
+
+Known failure cases: a sentence that was reworded (even slightly) is not found; a short quote that appears in many places with changed
+surroundings can resolve to the wrong one; a highlight cannot start or end inside a heading or the Sources list, and one highlight is limited to a single section
+and 2000 characters.
+
+### Exports
+
+`my-notes.md` is `notes.md`. `report-with-notes.md` is the report's Markdown with a comment on its first line explaining the format, every highlight
+wrapped in `==...==` (cut at format boundaries so that it always nests: `**Dra==wer==**`; overlapping or touching highlights become one), each note
+inserted after its paragraph (after the whole list for a list item) as a blockquote that starts with `Note:`, the note on the whole report after the title,
+a heading note after its heading, and notes that could not be placed under `## My notes that could not be placed` at the very end. Citations and the Sources
+section are untouched.

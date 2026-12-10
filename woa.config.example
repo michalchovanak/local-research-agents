@@ -1,5 +1,10 @@
 # Copy this file to "woa.config" (same folder) to change how the app / `npm run app` start things.
 # Plain KEY=VALUE lines. Nothing here is executed. A variable already set in the environment wins.
+#
+# Most of the settings below can also be changed on the Settings page of the app. The page writes to this file (keeping your
+# comments and other lines) and shows a setting as locked when the same variable is set in the environment. Never put an API
+# key here. Applies from the next run (no restart): WOA_AGENT_NAMES, WOA_PARALLEL, WOA_FOLLOWUPS, WOA_MODERATOR, WOA_HUMAN_NAME,
+# WOA_INTAKE_WAIT, WOA_EXTRA_SOURCES. Needs a restart: WOA_SEARCH, WOA_SEARXNG_URL, WOA_SEARXNG_CONTAINER, WOA_MODEL, WOA_PROVIDER.
 # Without a woa.config nothing is loaded for you: you pick a model in the page.
 
 # Model to load at startup (an LM Studio model key, see `lms ls`). The app unloads it again when you quit,
@@ -10,6 +15,9 @@ WOA_MODEL=qwen3.6-35b-a3b
 # the container is not available); "ddg" never touches Docker.
 WOA_SEARCH=searxng
 WOA_SEARXNG_URL=http://127.0.0.1:8899
+
+# Extra sources the scouts also search: any of arxiv, openalex, hn (comma separated), or none. Default: all three.
+# WOA_EXTRA_SOURCES=arxiv,openalex,hn
 
 # Name of the existing container to start and stop (the app never creates it).
 # WOA_SEARXNG_CONTAINER=woa-searxng
@@ -22,7 +30,21 @@ WOA_SEARXNG_URL=http://127.0.0.1:8899
 # report's sections are sent to the model together. 1 = everything one after the other. The model is loaded with 4 parallel slots.
 # WOA_PARALLEL=2
 
+# Follow-up questions: after its questions each scout may ask up to this many new questions about something one of its notes
+# revealed (0 to 2, default 2, 0 = off). Each costs one search round and a few page reads.
+# WOA_FOLLOWUPS=2
+
+# Moderator: before the report is read, the skeptic looks for good notes the draft does not cite and the editor works up to
+# three of them in. 1 = on (default), 0 = off.
+# WOA_MODERATOR=1
+
 # The human in the loop: the name shown for you (default "You") and how many seconds the team waits for your answers to its
 # first questions before it starts (0 to 600; default 120, 0 for overnight runs). A request can set intakeWaitSec itself.
 # WOA_HUMAN_NAME=You
 # WOA_INTAKE_WAIT=120
+
+# Cloud providers are optional. Local (LM Studio) is the default. The page can choose a provider and store its key; these only
+# set the starting choice. Keys come from OPENAI_API_KEY, GEMINI_API_KEY (or GOOGLE_API_KEY) and ANTHROPIC_API_KEY in the environment,
+# not from this file. With a cloud provider your task, the pages the team reads and its notes are sent to that provider.
+# WOA_PROVIDER=local
+# (WOA_MODEL above is the model id for whichever provider is active.)

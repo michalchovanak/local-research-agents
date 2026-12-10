@@ -42,12 +42,14 @@ export function initialState() {
     message: null,
     mock: false,
     model: '',
+    provider: '',
     maxRounds: 0,
     maxMinutes: 0,
     agents,
     agentStates: freshAgentStates(agents),
     round: 0,
     questions: [],
+    followups: [], // follow-up questions the scouts added in the current round: { question, lens, agent, fromNoteId }
     score: null,
     scoreRound: null,
     noteOrder: [],
@@ -172,10 +174,12 @@ function reduce(state, ev) {
       s.message = null;
       s.mock = !!d.mock;
       s.model = str(d.model, 120);
+      s.provider = str(d.provider, 20);
       s.maxRounds = num(d.maxRounds, 0);
       s.maxMinutes = num(d.maxMinutes, 0);
       s.round = 0;
       s.questions = [];
+      s.followups = [];
       s.score = null;
       s.scoreRound = null;
       s.review = null;
@@ -189,7 +193,32 @@ function reduce(state, ev) {
     case 'round.started': {
       s.round = num(d.round, s.round + 1);
       s.questions = Array.isArray(d.questions) ? d.questions.map((q) => str(q, 300)).slice(0, 12) : [];
+      s.followups = [];
       pushFeed(s, ev, 'Round ' + s.round + ' begins with ' + s.questions.length + ' question' + (s.questions.length === 1 ? '' : 's'), s.questions);
+      break;
+    }
+    case 'followup.asked': {
+      const question = str(d.question, 300).trim();
+      if (!question) return s;
+      const f = { question, lens: str(d.lens, 32) || null, agent: who, fromNoteId: str(d.fromNoteId, 32) || null };
+      s.followups = (state.followups || []).concat(f).slice(-12);
+      pushFeed(s, ev, 'follows up' + (f.fromNoteId ? ' on ' + f.fromNoteId : '') + ': ' + question);
+      break;
+    }
+    case 'notes.unused': {
+      const picked = Array.isArray(d.picked) ? d.picked.filter((x) => x && typeof x === 'object' && typeof x.noteId === 'string').slice(0, 5) : [];
+      const placed = num(d.placed, 0);
+      const text = d.failed === true
+        ? 'could not go through the drawer'
+        : 'looked through ' + num(d.uncited, 0) + ' unused note' + (num(d.uncited, 0) === 1 ? '' : 's') + ': ' + picked.length + ' picked, ' + placed + ' now in the report';
+      pushFeed(s, ev, text, picked.length ? picked.map((x) => str(x.noteId, 32) + ' → ' + (x.isNew ? 'new section: ' : '') + str(x.section, 100) + (x.reason ? ' (' + str(x.reason, 160) + ')' : '')) : null);
+      break;
+    }
+    case 'report.deduped': {
+      const removed = num(d.removed, 0);
+      if (removed <= 0) return s;
+      const secs = Array.isArray(d.sections) ? d.sections.filter((x) => x && typeof x.heading === 'string').slice(0, 10) : [];
+      pushFeed(s, ev, 'removed ' + removed + ' repeated sentence' + (removed === 1 ? '' : 's'), secs.map((x) => str(x.heading, 100) + ': ' + num(x.removed, 0)));
       break;
     }
     case 'agent.moved': {
@@ -244,6 +273,7 @@ function reduce(state, ev) {
           sourceType: str(d.sourceType, 32) || null,
           published: str(d.published, 16) || null,
           quoteVerified: typeof d.quoteVerified === 'boolean' ? d.quoteVerified : null,
+          followupOf: str(d.followupOf, 32) || null,
           by: who,
           round: s.round,
           verdict: existing ? existing.verdict : null,

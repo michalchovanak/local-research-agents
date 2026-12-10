@@ -204,6 +204,7 @@ export function createFeed(o) {
         const ol = h('ol', 'qlist');
         for (const q of st.questions) {
           const li = h('li');
+          if (q.followup) li.append(h('span', 'lens', 'Follow-up'));
           if (q.lens) li.append(h('span', 'lens', lensLabel(q.lens)));
           li.append(h('span', 'qtext', q.text));
           ol.append(li);
@@ -305,6 +306,26 @@ export function createFeed(o) {
         const ul = h('ul', 'bullets');
         for (const m of st.missing) ul.append(h('li', '', m));
         wrap.append(section('Still missing', ul));
+        break;
+      }
+      case 'unused': {
+        const ul = h('ul', 'dlist');
+        for (const it of st.picked) {
+          const li = h('li', 'drow drow--note');
+          const nt = state.notes[it.noteId];
+          const top = h('span', 'drow-main');
+          top.append(noteButton(it.noteId, nt ? nt.title : ''));
+          li.append(top, h('span', 'drow-meta' + (it.placed ? '' : ' warn'), it.placed ? 'in the report' : 'not placed'));
+          li.append(h('span', 'drow-sub', (it.isNew ? 'New section: ' : '') + it.section + (it.reason ? ' — ' + it.reason : '')));
+          ul.append(li);
+        }
+        wrap.append(section('Picked from the drawer', ul));
+        break;
+      }
+      case 'draft': {
+        const ul = h('ul', 'bullets');
+        for (const x of (st.dedup && st.dedup.sections) || []) ul.append(h('li', '', x.heading + ': ' + plural(x.removed, 'repeated sentence') + ' removed'));
+        wrap.append(section('Repeated sentences removed', ul));
         break;
       }
       case 'human-context': {

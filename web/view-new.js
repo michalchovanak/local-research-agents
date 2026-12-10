@@ -1,5 +1,6 @@
 // NEW RESEARCH: one large task field, three depth choices, one call to action, recent reports.
-import { h, icon, link, api, store, subscribe, activeRun, hasReport, runTitle, fmtDate, fmtDuration, runDuration, refreshRuns, refreshModel, headline, stateBox, DEPTHS } from './core.js';
+import { h, icon, link, api, store, subscribe, activeRun, hasReport, runTitle, fmtDate, fmtDuration, runDuration, refreshRuns, refreshModel, refreshProviders, refreshSettings, headline, stateBox, confirmDialog, DEPTHS, activeProvider, activeModel, providerInfo, providerLabel, isCloud, cloudNotice } from './core.js';
+import { modelName } from './model.js';
 import { recommendationCard, cardKey, refreshHardware } from './recommend.js';
 
 let root = null;
@@ -18,6 +19,7 @@ export function showNew() {
   if (!form) build();
   update();
   refreshHardware();
+  refreshSettings();
 }
 
 function build() {
@@ -75,21 +77,10 @@ function build() {
     });
     chips.append(c);
   }
-  const wait = h('p', 'help ctx-wait');
+  const wait = h('p', 'help ctx-wait', 'The team may ask you a few questions before it starts. If you do not answer, it carries on by itself.');
   wait.id = 'context-help';
-  const waitSel = h('select');
-  waitSel.id = 'intake';
-  waitSel.setAttribute('aria-label', 'How long the team may wait for your answers');
-  for (const [sec, label] of [[0, 'not at all'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes']]) {
-    const o = h('option', '', label);
-    o.value = String(sec);
-    if (sec === 120) o.selected = true;
-    waitSel.append(o);
-  }
-  wait.append('Before it starts, the team may ask you a few questions. It waits for you ', waitSel, ' and then carries on by itself.');
   ctxField.append(ctxLab, ctxTa, chips, wait);
   f.context = ctxTa;
-  f.intake = waitSel;
 
   const depth = h('fieldset', 'depth');
   depth.append(h('legend', 'label', 'Depth'));
@@ -126,8 +117,18 @@ function build() {
   mock.id = 'adv-mock';
   mock.addEventListener('change', update);
   mockWrap.append(mock, h('span', '', 'Mock run, no model needed'));
-  advBody.append(rounds.wrap, minutes.wrap, mockWrap);
-  adv.append(advBody, h('p', 'help', 'Rounds and minutes override the depth. Leave this closed to use the depth as chosen.'));
+  const waitField = h('div', 'field field--wait');
+  const waitLab = h('label', 'label', 'Wait for your answers');
+  waitLab.htmlFor = 'intake';
+  const waitSel = h('select');
+  waitSel.id = 'intake';
+  waitSel.setAttribute('aria-describedby', 'intake-help');
+  waitField.append(waitLab, waitSel);
+  f.intake = waitSel;
+  advBody.append(rounds.wrap, minutes.wrap, waitField, mockWrap);
+  const intakeHelp = h('p', 'help', 'Rounds, minutes and the wait apply to this run only; they replace the depth and your defaults in Settings. Leave this closed to use them as they are.');
+  intakeHelp.id = 'intake-help';
+  adv.append(advBody, intakeHelp);
   f.adv = adv; f.rounds = rounds.input; f.minutes = minutes.input; f.mock = mock;
 
   // keep rounds/minutes in step with the depth until the user types their own
@@ -152,12 +153,16 @@ function build() {
   actions.append(go1, reason);
   f.start = go1; f.reason = reason;
 
+  const note = h('p', 'run-line');
+  note.id = 'start-cloud';
+  f.note = note;
+
   const msg = h('div', 'form-error');
   msg.setAttribute('role', 'alert');
   msg.hidden = true;
   f.msg = msg;
 
-  fm.append(field, ctxField, depth, adv, actions, msg);
+  fm.append(field, ctxField, depth, adv, note, actions, msg);
   wrap.append(fm);
 
   const recent = h('section', 'recent');
@@ -191,6 +196,11 @@ function modelReady() {
   const cfg = store.config;
   const m = store.modelState;
   if (cfg && cfg.mockForced) return { ok: true };
+  if (isCloud(activeProvider())) {
+    const p = providerInfo(activeProvider());
+    if (!p || !p.configured) return { ok: false, why: 'Add a key for ' + providerLabel(activeProvider()) + ' first' };
+    return activeModel() ? { ok: true } : { ok: false, why: 'Choose a ' + providerLabel(activeProvider()) + ' model in Settings' };
+  }
   if (m && m.lmsAvailable) {
     if (m.busy) return { ok: false, why: 'The model is loading. This can take a minute.' };
     return (m.loaded || []).length ? { ok: true } : { ok: false, why: 'Connect a model first' };
@@ -212,6 +222,8 @@ function update() {
     form.reason.append(why);
     if (act || store.live.status === 'running') { form.reason.append(' '); form.reason.append(link('Open live view', '#/live', 'textlink')); }
   }
+  renderRunLine();
+  renderWaitOptions();
   form.msg.hidden = !message;
   if (form.msg.dataset.shown !== message) {
     form.msg.dataset.shown = message;
@@ -228,6 +240,45 @@ function update() {
     if (idx >= 0) { const bs = form.rec.querySelectorAll('button'); (bs[idx] || bs[0] || form.h1).focus(); }
   }
   renderRecent();
+}
+
+/** The one quiet line above Start: which model this run uses and where it runs. */
+function renderRunLine() {
+  const line = form.note;
+  const mock = form.mock.checked || (store.config && store.config.mockForced);
+  const ap = activeProvider();
+  let text = '';
+  let warn = false;
+  if (mock) text = 'Mock run: no model is used.';
+  else if (isCloud(ap)) {
+    const who = { openai: 'OpenAI', gemini: 'Google', anthropic: 'Anthropic' }[ap] || providerLabel(ap);
+    text = activeModel() ? `${providerLabel(ap)} · ${activeModel()}, text is sent to ${who}` : `${providerLabel(ap)}: no model chosen yet`;
+    warn = !!activeModel();
+  } else {
+    const m = store.modelState;
+    const loaded = (m && m.loaded) || [];
+    text = loaded.length ? `${loaded.map((x) => modelName(x.key)).join(', ')} on this computer` : 'No model connected on this computer';
+  }
+  const key = text + '|' + warn;
+  if (line.dataset.shown === key) return;
+  line.dataset.shown = key;
+  line.classList.toggle('run-line--cloud', warn);
+  const a = link('Change', '#/settings/model', 'textlink');
+  line.replaceChildren(text + ' · ', a);
+}
+
+/** The wait select: "Team default" first, so a run only overrides it when this field is changed. */
+function renderWaitOptions() {
+  const def = store.settings && store.settings.settings.WOA_INTAKE_WAIT ? store.settings.settings.WOA_INTAKE_WAIT.value : 120;
+  const label = (sec) => (sec === 0 ? 'not at all' : sec < 120 && sec % 60 ? sec + ' seconds' : sec % 60 === 0 ? sec / 60 + (sec === 60 ? ' minute' : ' minutes') : sec + ' seconds');
+  const key = String(def);
+  if (form.intake.dataset.def === key) return;
+  const keep = form.intake.value;
+  form.intake.dataset.def = key;
+  const opts = [['', 'Team default (' + label(def) + ')']];
+  for (const [sec, l] of [[0, 'Not at all'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes']]) opts.push([String(sec), l]);
+  form.intake.replaceChildren(...opts.map(([v, l]) => Object.assign(h('option', '', l), { value: v })));
+  form.intake.value = keep || '';
 }
 
 function renderRecent() {
@@ -268,11 +319,25 @@ async function start() {
   const body = { task, depth: selectedDepth() };
   const context = form.context.value.trim();
   if (context) body.context = context;
-  body.intakeWaitSec = Math.max(0, Math.min(600, parseInt(form.intake.value, 10) || 0));
   if (form.adv.open) {
+    if (form.intake.value !== '') body.intakeWaitSec = Math.max(0, Math.min(600, parseInt(form.intake.value, 10) || 0));
     body.maxRounds = Math.max(1, parseInt(form.rounds.value, 10) || DEPTHS[body.depth].rounds);
     body.maxMinutes = Math.max(1, parseInt(form.minutes.value, 10) || 150);
     if (form.mock.checked) body.mock = true;
+  }
+  if (isCloud(activeProvider()) && !body.mock && !(store.config && store.config.mockForced)) {
+    await refreshProviders();
+    const p = providerInfo(activeProvider());
+    if (p && !p.acknowledged) {
+      // the first run with each provider: say plainly that the research leaves this computer
+      const ok = await confirmDialog({
+        title: 'Send this research to ' + providerLabel(p.id) + '?',
+        body: cloudNotice(p.id, activeModel()) + ' You are asked this once for ' + providerLabel(p.id) + '.',
+        confirm: 'Use ' + providerLabel(p.id),
+      });
+      if (!ok) { form.start.focus(); return; }
+      body.cloudAck = true;
+    }
   }
   starting = true;
   message = '';
@@ -286,7 +351,7 @@ async function start() {
     onStarted(run.id);
   } catch (e) {
     starting = false;
-    message = 'Could not start: ' + e.message + (/no model/i.test(e.message) ? '. Connect a model in the sidebar, or use a mock run under Advanced.' : '');
+    message = 'Could not start: ' + e.message + (/no model/i.test(e.message) ? '. Connect a model in Settings, or use a mock run under Advanced.' : '');
     refreshModel();
     update();
   }

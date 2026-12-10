@@ -1,0 +1,520 @@
+// SETTINGS: one page for everything that is not decided per run. Four sections with anchors (#/settings/model, /search, /team, /steps).
+// Layout like System Settings: grouped inset lists, label (and one line of explanation) on the left, the control on the right.
+// Settings are saved as they change (PUT /api/settings). An API key is write-only: it goes to the server once and is never shown again.
+import { h, api, store, subscribe, notify, announce, icon, btn, refreshProviders, refreshConfig, refreshModel, refreshServices, refreshSettings, activeProvider, activeModel, providerInfo, providerLabel, isCloud } from './core.js';
+import { ui, effectiveSource, changeSource, setActive, modelAction, loadCloudModels, modelStatus, searchStatus, modelName, fmtSize, defaultPick, runIsActive } from './model.js';
+import { fitOf, FIT_LABEL, betterPick, offerDownload, downloadRunning, refreshHardware, needsModel, recommendationCard, cardKey } from './recommend.js';
+
+const SECTIONS = [
+  ['model', 'Model'],
+  ['search', 'Search'],
+  ['team', 'Team'],
+  ['steps', 'Research steps'],
+];
+const WHO = { openai: 'OpenAI', gemini: 'Gemini (Google)', anthropic: 'Claude (Anthropic)' };
+const who = (id) => WHO[id] || providerLabel(id);
+const ROLE = {
+  'scout-a': ['Scout A', 'Searches the web, reads pages and files notes.'],
+  'scout-b': ['Scout B', 'Does the same for the other half of the questions.'],
+  skeptic: ['Skeptic', 'Checks every note and looks for good notes the report left out.'],
+  editor: ['Editor', 'Splits your task into questions and writes the report.'],
+  reader: ['Reader', 'Explains the terms a newcomer would not know.'],
+  judge: ['Judge', 'Scores the report and says what is missing.'],
+};
+const WAITS = [[0, 'Not at all'], [60, '1 minute'], [120, '2 minutes'], [300, '5 minutes'], [600, '10 minutes']];
+
+let root = null;
+let section = 'model';
+let sig = '';
+let uid = 0;
+const notes = {}; // setting key or provider id -> { tone: 'ok' | 'error', text }
+const saving = {}; // setting key -> true while the request is in flight
+const keyBusy = { id: '' }; // provider id with a key request in flight
+const timers = {};
+
+export function initSettings(el) {
+  root = el;
+  subscribe(() => { if (!root.hidden) update(); });
+}
+
+export function showSettings(sec) {
+  section = SECTIONS.some((s) => s[0] === sec) ? sec : section;
+  sig = '';
+  update();
+  refreshSettings();
+  refreshProviders();
+  refreshServices();
+  refreshModel();
+  refreshHardware();
+  wantScroll = sec ? section : '';
+  scrollToWanted();
+}
+
+let wantScroll = ''; // a section the address asked for; reached as soon as it exists (the rest of the page loads after the first paint)
+function scrollToWanted() {
+  const el = wantScroll && document.getElementById('set-' + wantScroll);
+  if (!el) return false;
+  wantScroll = '';
+  el.scrollIntoView({ block: 'start' });
+  const t = el.querySelector('h2');
+  if (t) t.focus({ preventScroll: true });
+  return true;
+}
+
+// ---------- small pieces ----------
+
+const nextId = (p) => p + '-' + ++uid;
+
+/** One row: the label (and a line of explanation) on the left, the controls on the right. `make(labelId, descId)` builds the controls. */
+function row(label, desc, make, extra) {
+  const r = h('div', 'row' + (extra && extra.cls ? ' ' + extra.cls : ''));
+  const text = h('div', 'row-text');
+  const lid = nextId('rl');
+  const lab = h('span', 'row-label', label);
+  lab.id = lid;
+  text.append(lab);
+  if (extra && extra.tag) text.append(h('span', 'row-tag', extra.tag));
+  let did = '';
+  if (desc) {
+    did = nextId('rd');
+    const d = h('p', 'row-desc');
+    d.id = did;
+    if (Array.isArray(desc)) d.append(...desc); else d.append(desc);
+    text.append(d);
+  }
+  if (extra && extra.note) text.append(extra.note);
+  const ctl = h('div', 'row-ctl');
+  const c = make ? make(lid, did) : null;
+  if (c) ctl.append(...[].concat(c));
+  r.append(text, ctl);
+  return r;
+}
+
+function group(id, title, rows, foot) {
+  const sec = h('section', 'set-section');
+  sec.id = 'set-' + id;
+  sec.setAttribute('aria-labelledby', 'set-h-' + id);
+  const t = h('h2', 'group-title', title);
+  t.id = 'set-h-' + id;
+  t.tabIndex = -1;
+  const list = h('div', 'group');
+  list.append(...rows.filter(Boolean));
+  sec.append(t, list);
+  if (foot) sec.append(h('p', 'group-foot', foot));
+  return sec;
+}
+
+function popup(options, value, onChange, o = {}) {
+  const sel = h('select', 'popup');
+  sel.dataset.fid = o.fid || '';
+  if (o.labelId) sel.setAttribute('aria-labelledby', o.labelId);
+  if (o.descId) sel.setAttribute('aria-describedby', o.descId);
+  for (const [v, label] of options) { const op = h('option', '', label); op.value = String(v); sel.append(op); }
+  sel.value = String(value);
+  sel.disabled = !!o.disabled;
+  sel.addEventListener('change', () => onChange(sel.value));
+  return sel;
+}
+
+function segmented(options, value, onChange, o = {}) {
+  const box = h('div', 'segmented');
+  box.setAttribute('role', 'radiogroup');
+  if (o.labelId) box.setAttribute('aria-labelledby', o.labelId);
+  if (o.descId) box.setAttribute('aria-describedby', o.descId);
+  const btns = options.map(([v, label]) => {
+    const b = h('button', 'seg', label);
+    b.type = 'button';
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', String(String(v) === String(value)));
+    b.tabIndex = String(v) === String(value) ? 0 : -1;
+    b.dataset.fid = (o.fid || '') + ':' + v;
+    b.disabled = !!o.disabled;
+    b.addEventListener('click', () => { if (String(v) !== String(value)) onChange(v); });
+    return b;
+  });
+  box.addEventListener('keydown', (e) => {
+    const i = btns.indexOf(document.activeElement);
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (i < 0 || !step) return;
+    e.preventDefault();
+    const n = btns[(i + step + btns.length) % btns.length];
+    n.focus();
+    if (!n.disabled) n.click();
+  });
+  box.append(...btns);
+  return box;
+}
+
+function toggle(on, onChange, o = {}) {
+  const b = h('button', 'switch');
+  b.type = 'button';
+  b.setAttribute('role', 'switch');
+  b.setAttribute('aria-checked', String(!!on));
+  if (o.labelId) b.setAttribute('aria-labelledby', o.labelId);
+  if (o.descId) b.setAttribute('aria-describedby', o.descId);
+  b.dataset.fid = o.fid || '';
+  b.disabled = !!o.disabled;
+  b.append(h('span', 'switch-knob'));
+  b.addEventListener('click', () => onChange(!on));
+  return b;
+}
+
+function textField(value, placeholder, max, onCommit, o = {}) {
+  const i = h('input', 'field-in');
+  i.type = 'text';
+  i.value = value;
+  i.placeholder = placeholder || '';
+  i.maxLength = max;
+  i.autocomplete = 'off';
+  i.spellcheck = false;
+  i.dataset.fid = o.fid || '';
+  i.dataset.keep = '1';
+  if (o.labelId) i.setAttribute('aria-labelledby', o.labelId);
+  if (o.descId) i.setAttribute('aria-describedby', o.descId);
+  i.disabled = !!o.disabled;
+  i.addEventListener('change', () => onCommit(i.value.trim()));
+  i.addEventListener('keydown', (e) => { if (e.key === 'Enter') i.blur(); });
+  return i;
+}
+
+/** The small line under a row's text: a saved or failed message, or why the control is locked. */
+function noteFor(key, st) {
+  const n = notes[key];
+  if (st && st.locked) {
+    const p = h('p', 'row-note row-note--lock');
+    p.append(icon('lock'), h('span', '', st.lockedReason));
+    return p;
+  }
+  if (n) { const p = h('p', 'row-note row-note--' + n.tone, n.text); p.setAttribute('role', n.tone === 'error' ? 'alert' : 'status'); return p; }
+  if (st && st.pendingRestart) return h('p', 'row-note row-note--warn', 'Saved. This takes effect after you restart the app.');
+  return null;
+}
+
+// ---------- saving ----------
+
+async function save(key, value) {
+  saving[key] = true;
+  delete notes[key];
+  clearTimeout(timers[key]);
+  notify();
+  try {
+    store.settings = await (await api('/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings: { [key]: value } }) })).json();
+    const st = store.settings.settings[key];
+    if (!st.pendingRestart) {
+      notes[key] = { tone: 'ok', text: 'Saved' };
+      timers[key] = setTimeout(() => { if (notes[key] && notes[key].tone === 'ok') { delete notes[key]; notify(); } }, 2500);
+    }
+    announce('Saved');
+  } catch (e) {
+    notes[key] = { tone: 'error', text: 'Not saved: ' + e.message };
+    await refreshSettings();
+  }
+  delete saving[key];
+  notify();
+}
+
+// ---------- sections ----------
+
+function stateRow(label, st, extra) {
+  return row(label, null, () => {
+    const v = h('span', 'state-val');
+    const dot = h('i', 'dot dot--' + st.tone);
+    dot.setAttribute('aria-hidden', 'true');
+    const words = h('span', 'state-words');
+    words.append(h('span', 'state-name', st.name));
+    if (st.sub) words.append(h('span', 'state-sub', st.sub));
+    v.append(dot, words);
+    if (st.title) v.title = st.title;
+    return v;
+  }, extra);
+}
+
+function modelSection(off) {
+  const src = effectiveSource();
+  const list = (store.providers && store.providers.providers) || [];
+  const rows = [];
+  const options = (list.length ? list : [{ id: 'local', label: 'On this computer' }]).map((p) => [p.id, p.id === 'local' ? 'This computer' : p.label]);
+  rows.push(row('Run the model on', isCloud(src) ? 'Your research is sent to ' + who(src) + '.' : 'Nothing leaves this computer.', (l, d) => segmented(options, src, (v) => changeSource(v), { labelId: l, descId: d, fid: 'src', disabled: off || !store.providers })));
+  if (isCloud(src)) cloudRows(src, off, rows);
+  else localRows(off, rows);
+  const err = ui.error ? h('p', 'group-error', ui.error) : null;
+  if (err) err.setAttribute('role', 'alert');
+  const sec = group('model', 'Model', rows);
+  if (err) sec.append(err);
+  if (!isCloud(src) && needsModel()) {
+    const card = recommendationCard();
+    if (card) { const slot = h('div', 'rec-slot'); slot.append(card); sec.append(slot); }
+  }
+  return sec;
+}
+
+function localRows(off, rows) {
+  const m = store.modelState;
+  const running = runIsActive();
+  const busy = !!ui.pending || !!(m && m.busy);
+  rows.push(stateRow('Status', modelStatus()));
+  if (!m || !m.lmsAvailable) {
+    if (m) rows.push(row('LM Studio', 'The LM Studio command line tool (lms) was not found, so models cannot be loaded from here. Install LM Studio, or set WOA_LMS_BIN.'));
+    return;
+  }
+  const loaded = m.loaded || [];
+  const avail = m.available || [];
+  const pick = ui.picked && avail.some((a) => a.key === ui.picked) ? ui.picked : defaultPick();
+  const same = loaded.length === 1 && loaded[0].key === pick;
+  rows.push(row('Model to load', avail.length ? 'Models downloaded in LM Studio. Loading one takes a minute or so.' : 'No downloaded models found in LM Studio.', (l, d) => {
+    const out = [];
+    const opts = avail.length ? avail.map((a) => { const f = fitOf(a.key); return [a.key, String(a.name || a.key) + (fmtSize(a.sizeBytes) ? ' · ' + fmtSize(a.sizeBytes) : '') + (f ? ' · ' + FIT_LABEL[f] : '')]; }) : [['', 'None']];
+    out.push(popup(opts, pick, (v) => { ui.picked = v; notify(); }, { labelId: l, descId: d, fid: 'model', disabled: off || busy || !avail.length }));
+    if (!same) {
+      const c = btn(ui.pending === 'load' ? 'Connecting…' : 'Connect', 'btn--primary', () => modelAction('load', pick));
+      c.disabled = off || busy || !pick || running;
+      c.dataset.fid = 'connect';
+      out.push(c);
+    }
+    if (loaded.length) {
+      const dc = btn(ui.pending === 'unload' ? 'Disconnecting…' : 'Disconnect', '', () => modelAction('unload'));
+      dc.disabled = off || busy || running;
+      dc.dataset.fid = 'disconnect';
+      out.push(dc);
+    }
+    return out;
+  }, { note: running ? h('p', 'row-note', 'Stop the run to change the model.') : null }));
+  const better = !running && !busy ? betterPick() : null;
+  if (better) {
+    rows.push(row('Recommended for this Mac', better.name + ' · ' + better.downloadGb + ' GB. It fits this Mac better than the model that is loaded.', () => {
+      const b = btn('Download', '', () => offerDownload(better));
+      b.disabled = downloadRunning();
+      b.dataset.fid = 'download';
+      return b;
+    }));
+  }
+}
+
+function keyStatus(p) {
+  if (!p.configured) return 'No key yet.';
+  if (p.source === 'env') return 'Set in the environment' + (p.envVar ? ' (' + p.envVar + ')' : '') + '.';
+  return 'Set' + (p.hint ? ', ends in ••••' + p.hint.replace(/^…/, '') : '') + '. It cannot be shown again.';
+}
+
+function cloudRows(id, off, rows) {
+  const p = providerInfo(id);
+  if (!p) return;
+  const label = p.label;
+  const running = runIsActive();
+  // the key
+  const desc = [keyStatus(p)];
+  if (p.source === 'env') desc.push(' To change or remove it, change it where it is set (for example your shell profile) and restart the app.');
+  else if (!p.configured && p.keyUrl) {
+    const a = h('a', 'textlink', p.keyUrl.replace(/^https:\/\//, ''));
+    a.href = p.keyUrl;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    desc.push(' Create one at ', a, '.');
+  } else desc.push(' Paste a new key to replace it.');
+  const kn = notes[id];
+  const note = kn ? Object.assign(h('p', 'row-note row-note--' + kn.tone, kn.text), {}) : keyBusy.id === id ? h('p', 'row-note', 'Checking with ' + label + '…') : null;
+  if (note) note.setAttribute('role', kn && kn.tone === 'error' ? 'alert' : 'status');
+  rows.push(row('API key', desc, (l, d) => {
+    if (p.source === 'env') return null;
+    const f = h('form', 'keyform');
+    f.noValidate = true;
+    const input = h('input', 'field-in');
+    input.type = 'password';
+    input.dataset.fid = 'key-' + id;
+    input.dataset.keep = '1';
+    input.setAttribute('aria-labelledby', l);
+    input.setAttribute('aria-describedby', d);
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.setAttribute('autocapitalize', 'off');
+    input.placeholder = p.configured ? 'New key' : 'Paste your key';
+    input.maxLength = 600;
+    input.disabled = !!keyBusy.id || off;
+    const save1 = h('button', 'btn btn--primary', p.configured ? 'Replace' : 'Add key');
+    save1.type = 'submit';
+    save1.disabled = !!keyBusy.id || off;
+    f.append(input, save1);
+    if (p.configured) {
+      const rm = h('button', 'btn', 'Remove');
+      rm.type = 'button';
+      rm.disabled = !!keyBusy.id || off;
+      rm.addEventListener('click', () => removeKey(p));
+      f.append(rm);
+    }
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const key = input.value.trim();
+      input.value = ''; // never kept in the page
+      if (key) saveKey(p, key);
+    });
+    return f;
+  }, { note }));
+  // the model
+  if (p.configured) {
+    if (!store.providerModels[id]) loadCloudModels(id);
+    const c = store.providerModels[id];
+    const cur = activeProvider() === id ? activeModel() : '';
+    rows.push(row('Model', c && c.error ? c.error : c && !c.loading && !c.models.length ? label + ' lists no models for this key.' : 'The models ' + label + ' offers for your key.', (l, d) => {
+      const opts = [];
+      if (!c || c.loading) opts.push(['', 'Loading…']);
+      else if (c.error) opts.push(['', 'Could not load']);
+      else {
+        if (!cur) opts.push(['', 'Choose a model']);
+        const ids = c.models.map((m) => m.id);
+        if (cur && !ids.includes(cur)) opts.push([cur, cur]);
+        for (const m of c.models) opts.push([m.id, m.name && m.name !== m.id ? m.name + ' (' + m.id + ')' : m.id]);
+      }
+      const out = [popup(opts, cur, (v) => { if (v) setActive(id, v); }, { labelId: l, descId: d, fid: 'cloud-model', disabled: off || running || !c || !!c.loading || !!c.error })];
+      if (c && c.error) { const r = btn('Try again', '', () => loadCloudModels(id, true)); r.dataset.fid = 'retry'; out.push(r); }
+      return out;
+    }, { note: running ? h('p', 'row-note', 'Stop the run to change the model.') : null }));
+  }
+  // where the research goes: always said plainly
+  rows.push(row('Your research', 'Your task, the pages the team reads and its notes are sent to ' + who(id) + ', and usage is billed to your key. A key is kept in the macOS Keychain (or a private file outside this project) and never goes into a report or a log.', null, { cls: 'row--notice' }));
+}
+
+async function saveKey(p, key) {
+  keyBusy.id = p.id;
+  delete notes[p.id];
+  notify();
+  try {
+    await api('/providers/' + p.id + '/key', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key }) });
+    notes[p.id] = { tone: 'ok', text: 'Saved. The key was checked and stored; it will not be shown again.' };
+    delete store.providerModels[p.id];
+    announce('Key saved');
+  } catch (e) {
+    notes[p.id] = { tone: 'error', text: e.message };
+  }
+  keyBusy.id = '';
+  await refreshProviders();
+  notify();
+}
+
+async function removeKey(p) {
+  keyBusy.id = p.id;
+  delete notes[p.id];
+  notify();
+  try {
+    await api('/providers/' + p.id + '/key', { method: 'DELETE' });
+    notes[p.id] = { tone: 'ok', text: 'Key removed.' };
+    delete store.providerModels[p.id];
+    announce('Key removed');
+  } catch (e) {
+    notes[p.id] = { tone: 'error', text: e.message };
+  }
+  keyBusy.id = '';
+  await Promise.all([refreshProviders(), refreshConfig()]);
+  refreshModel();
+  notify();
+}
+
+function searchSection(S, off) {
+  const rows = [];
+  rows.push(stateRow('Status', searchStatus()));
+  const eng = S.WOA_SEARCH;
+  rows.push(row('Search engine', 'SearXNG runs in a local container (Docker or OrbStack); if it is not available the app uses DuckDuckGo. DuckDuckGo needs nothing set up.', (l, d) => segmented([['searxng', 'SearXNG'], ['ddg', 'DuckDuckGo']], eng.value, (v) => save('WOA_SEARCH', v), { labelId: l, descId: d, fid: 'search', disabled: off || eng.locked }), { tag: 'Applies after restart', note: noteFor('WOA_SEARCH', eng) }));
+  const ex = S.WOA_EXTRA_SOURCES;
+  const names = { arxiv: 'arXiv', openalex: 'OpenAlex', hn: 'Hacker News' };
+  const on = ex.value.length > 0;
+  const partial = on && ex.value.length < 3;
+  rows.push(row('Extra sources', (partial ? 'On for ' + ex.value.map((x) => names[x]).join(' and ') + ' only (set in woa.config). ' : '') + 'Also look in arXiv, OpenAlex and Hacker News for the scouts’ questions. Only the search words leave this computer.', (l, d) => toggle(on, (v) => save('WOA_EXTRA_SOURCES', v), { labelId: l, descId: d, fid: 'sources', disabled: off || ex.locked }), { note: noteFor('WOA_EXTRA_SOURCES', ex) }));
+  return group('search', 'Search', rows);
+}
+
+function teamSection(S, f, off) {
+  const rows = [];
+  const names = S.WOA_AGENT_NAMES;
+  for (const a of f.agents) {
+    const [role, what] = ROLE[a.id] || [a.role, ''];
+    const cur = (names.value && names.value[a.id]) || a.defaultName;
+    rows.push(row(role, what, (l, d) => textField(cur, a.defaultName, f.limits.agentName, (v) => save('WOA_AGENT_NAMES', { [a.id]: v }), { labelId: l, descId: d, fid: 'name-' + a.id, disabled: off || names.locked })));
+  }
+  if (names.locked) rows.push(row('Names', null, null, { note: noteFor('WOA_AGENT_NAMES', names) }));
+  else if (notes.WOA_AGENT_NAMES) rows.push(row('Names', null, null, { note: noteFor('WOA_AGENT_NAMES', names) }));
+  const hn = S.WOA_HUMAN_NAME;
+  rows.push(row('Your name', 'How the team and the feed call you.', (l, d) => textField(hn.value === 'You' ? '' : hn.value, 'You', f.limits.humanName, (v) => save('WOA_HUMAN_NAME', v), { labelId: l, descId: d, fid: 'human', disabled: off || hn.locked }), { note: noteFor('WOA_HUMAN_NAME', hn) }));
+  const w = S.WOA_INTAKE_WAIT;
+  const opts = WAITS.some((x) => x[0] === w.value) ? WAITS : [...WAITS, [w.value, w.value + ' seconds']].sort((a, b) => a[0] - b[0]);
+  rows.push(row('Wait for your answers', 'How long the team waits for your answers to its first questions before it starts. You can change this for one run under Advanced on the new research form.', (l, d) => popup(opts, w.value, (v) => save('WOA_INTAKE_WAIT', Number(v)), { labelId: l, descId: d, fid: 'wait', disabled: off || w.locked }), { note: noteFor('WOA_INTAKE_WAIT', w) }));
+  return group('team', 'Team', rows, 'Names and the wait apply from the next run. Leave a name empty to use the default.');
+}
+
+function stepsSection(S, off) {
+  const rows = [];
+  const fu = S.WOA_FOLLOWUPS;
+  rows.push(row('Follow-up questions', 'After its questions, each scout may ask this many new questions about something one of its notes revealed. Each one is another search round with a few page reads, so the run takes longer. 0 is fastest.', (l, d) => segmented([[0, '0'], [1, '1'], [2, '2']], fu.value, (v) => save('WOA_FOLLOWUPS', Number(v)), { labelId: l, descId: d, fid: 'followups', disabled: off || fu.locked }), { note: noteFor('WOA_FOLLOWUPS', fu) }));
+  const mo = S.WOA_MODERATOR;
+  rows.push(row('Look for unused findings', 'Before the report is read, the skeptic looks for good notes the draft does not cite and the editor works up to three of them in. It adds one model call and up to three section rewrites near the end.', (l, d) => toggle(mo.value, (v) => save('WOA_MODERATOR', v), { labelId: l, descId: d, fid: 'moderator', disabled: off || mo.locked }), { note: noteFor('WOA_MODERATOR', mo) }));
+  const pa = S.WOA_PARALLEL;
+  rows.push(row('Scouts work in parallel', 'The two scouts research at the same time, and review batches and report sections go to the model together. This is faster; each single request is slower. Off runs everything one after the other.', (l, d) => toggle(pa.value > 1, (v) => { if (v !== pa.value > 1) save('WOA_PARALLEL', v ? 2 : 1); }, { labelId: l, descId: d, fid: 'parallel', disabled: off || pa.locked }), { note: noteFor('WOA_PARALLEL', pa) }));
+  return group('steps', 'Research steps', rows, 'These apply from the next run.');
+}
+
+// ---------- page ----------
+
+function signature() {
+  return JSON.stringify([
+    store.settings, store.providers, modelStatus(), searchStatus(), store.modelState && [store.modelState.lmsAvailable, store.modelState.available, store.modelState.loaded, store.modelState.selected],
+    store.providerModels, ui, notes, saving, keyBusy, section, runIsActive(), cardKey(), betterPick() && betterPick().id, downloadRunning(),
+  ]);
+}
+
+function update() {
+  if (!root) return;
+  const s = signature();
+  if (s === sig && root.firstChild) return;
+  sig = s;
+  // keep what the person is typing, and where the cursor is
+  const typed = {};
+  for (const el of root.querySelectorAll('input[data-keep]')) if (el.value) typed[el.dataset.fid] = el.value;
+  const ae = document.activeElement && root.contains(document.activeElement) ? document.activeElement : null;
+  const fid = ae && ae.dataset ? ae.dataset.fid : '';
+  const aid = ae && ae.id ? ae.id : '';
+  const caret = ae && ae.selectionStart != null ? [ae.selectionStart, ae.selectionEnd] : null;
+
+  const wrap = h('div', 'page page--settings');
+  const h1 = h('h1', 'ptitle', 'Settings');
+  h1.id = 'set-title';
+  h1.tabIndex = -1;
+  wrap.append(h1);
+  const S = store.settings;
+  const file = S ? S.file : null;
+  const lead = h('p', 'perex');
+  lead.append(file ? (file.read ? 'Changes are saved as you make them, in ' + file.name + '. ' : 'Changes are saved as you make them, in ' + file.name + ', and apply now. This server was started without the app, so it does not read that file when it starts. ') : 'Loading…');
+  if (file) lead.append('They apply from the next run unless a row says otherwise.');
+  wrap.append(lead);
+
+  const bar = h('nav', 'toolbar');
+  bar.setAttribute('aria-label', 'Settings sections');
+  const seg = h('div', 'segmented');
+  for (const [id, label] of SECTIONS) {
+    const a = h('a', 'seg', label);
+    a.href = '#/settings/' + id;
+    if (id === section) a.setAttribute('aria-current', 'true');
+    seg.append(a);
+  }
+  bar.append(seg);
+  wrap.append(bar);
+
+  const off = runIsActive();
+  if (off) {
+    const c = h('p', 'callout', 'A run is active. You can change settings when it finishes.');
+    c.setAttribute('role', 'status');
+    wrap.append(c);
+  }
+  wrap.append(modelSection(off));
+  if (S) {
+    wrap.append(searchSection(S.settings, off), teamSection(S.settings, S, off), stepsSection(S.settings, off));
+  } else {
+    wrap.append(h('p', 'muted', 'Loading settings…'));
+  }
+  root.replaceChildren(wrap);
+
+  for (const el of root.querySelectorAll('input[data-keep]')) if (typed[el.dataset.fid] !== undefined) el.value = typed[el.dataset.fid];
+  const scrolled = scrollToWanted();
+  if (aid && !fid && !scrolled) { const t = document.getElementById(aid); if (t) t.focus({ preventScroll: true }); }
+  if (fid) {
+    const t = [...root.querySelectorAll('[data-fid]')].find((e) => e.dataset.fid === fid);
+    if (t && !t.disabled) { t.focus({ preventScroll: true }); if (caret && t.setSelectionRange && t.type !== 'password') { try { t.setSelectionRange(caret[0], caret[1]); } catch { /* not a text field */ } } }
+  }
+}

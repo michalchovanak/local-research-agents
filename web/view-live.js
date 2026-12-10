@@ -1,5 +1,6 @@
 // LIVE: the office, the stats of a run, and the feed / drawer / report panel.
-import { $, h, link, api, store, notify, announce, confirmDialog, headline, fmtDuration, fmtNum, hostOf, lensLabel, statusTag, reasonText, tag, verdictTag, vendorTag, refreshRuns, refreshConfig, refreshModel, stateBox } from './core.js';
+import * as attention from './attention.js';
+import { $, h, link, api, store, notify, announce, confirmDialog, headline, fmtDuration, fmtNum, isCloud, providerLabel, cloudNotice, usageText, hostOf, lensLabel, statusTag, reasonText, tag, verdictTag, vendorTag, refreshRuns, refreshConfig, refreshModel, stateBox } from './core.js';
 import { initialState, applyEvent, nameOf, marksOf } from './state.js';
 import { bannerText, TAG_LABEL } from './human-state.js';
 import * as human from './human.js';
@@ -141,6 +142,7 @@ function handleEvent(ev) {
       announce('Research finished. ' + reasonText(S.reason, S.message));
     } else if (ev.type === 'human.asked' && prev.human.openCount < S.human.openCount) {
       announce(`${nameOf(S, ev.data && ev.data.by)} has a question for you. It is on Your desk.`);
+      attention.questionAsked(runId, ev.data && ev.data.id, nameOf(S, ev.data && ev.data.by), ev.data && ev.data.question);
     } else if (ev.type === 'human.resolved') {
       announce(`${nameOf(S, ev.data && ev.data.by)} replied to your comment. See Your desk.`);
     }
@@ -182,6 +184,7 @@ function render() {
   if (key !== lastPublished) {
     lastPublished = key;
     store.live = { runId, status: S.status, usage: S.usage, openCount: S.status === 'running' ? open : 0 };
+    attention.setOpenCount(S.status === 'running' ? open : 0);
     notify();
   }
 }
@@ -222,6 +225,18 @@ function renderHeader() {
   setStat('st-pages', fmtNum(S.pagesRead));
   setStat('st-score', S.score != null ? `${S.score}/10` : '–');
   renderElapsed();
+  const prov = S.provider || (meta && meta.provider) || '';
+  const cn = $('live-cloud');
+  const cloud = isCloud(prov) && !S.mock;
+  const model = S.model || (meta && meta.model) || '';
+  const ct = cloud ? (S.status === 'finished' ? `Ran on ${providerLabel(prov)}${model ? ' · ' + model : ''}. Your task, the pages the team read and its notes were sent to ${providerLabel(prov)}.` : cloudNotice(prov, model)) : '';
+  cn.hidden = !cloud;
+  if (cn.textContent !== ct) cn.textContent = ct;
+  const ut = usageText(S.usage || (meta && meta.usage));
+  const ul = $('live-usage');
+  ul.hidden = !ut;
+  const utt = ut ? 'Tokens: ' + ut : '';
+  if (ul.textContent !== utt) ul.textContent = utt;
   $('stop').disabled = S.status !== 'running';
   $('stop').hidden = S.status === 'finished';
 }
@@ -317,14 +332,23 @@ function toggleFilter(id) {
 function setFilter(id) { filter = id; office.setFilter(id); scheduleRender(); }
 
 let questionsRef = null;
+let followupsRef = null;
 function renderQuestions() {
-  if (questionsRef === S.questions) return;
+  if (questionsRef === S.questions && followupsRef === S.followups) return;
   questionsRef = S.questions;
+  followupsRef = S.followups;
   const box = $('questions');
   box.hidden = !S.questions.length;
   if (!S.questions.length) return;
   const ol = h('ol');
   for (const q of S.questions) ol.append(h('li', '', q));
+  // questions a scout added in this round because one of its notes raised them
+  for (const f of S.followups || []) {
+    const li = h('li');
+    li.append(h('span', 'lens', 'Follow-up'), ' ' + f.question);
+    if (f.fromNoteId) li.title = 'Raised by ' + f.fromNoteId;
+    ol.append(li);
+  }
   box.replaceChildren(h('h2', 'section-title', 'This round asks'), ol);
 }
 
@@ -363,19 +387,21 @@ function renderNotes() {
     const li = h('li');
     const b = h('button', 'nrow');
     b.type = 'button';
-    const top = h('span', 'nrow-top');
-    top.append(h('span', 'nid', note.noteId), h('span', 'ntitle', note.title));
+    // the title leads; one quiet line under it says where the note comes from; tags only when they say something
+    const top = h('span', 'ntitle', note.title);
     const meta = h('span', 'nrow-meta');
-    if (note.lens) meta.append(h('span', 'label', lensLabel(note.lens)));
-    meta.append(verdictTag(note.verdict));
+    const host = hostOf(note.url);
+    const when = note.published ? note.published.slice(0, 10) : '';
+    const src = h('span', 'nsrc');
+    src.append(h('span', 'nid', note.noteId));
+    for (const part of [note.lens ? lensLabel(note.lens) : '', host, when]) if (part) src.append(' · ' + part);
+    meta.append(src);
+    if (note.verdict) meta.append(verdictTag(note.verdict));
     if (note.vendorClaim) meta.append(vendorTag());
+    if (note.followupOf) meta.append(tag('Follow-up', 'blue', 'Researched because ' + note.followupOf + ' raised a question'));
     const marks = marksOf(S, id);
     if (marks.pinned) meta.append(tag('Pinned', 'purple', 'You marked this note as important, and the editor pinned it.'));
     if (marks.count) meta.append(tag(marks.tags.length ? 'You: ' + marks.tags.map((t) => TAG_LABEL[t].toLowerCase()).join(', ') : 'You commented', marks.tags.includes('weak-source') ? 'orange' : 'blue', 'Flagged by you'));
-    const host = hostOf(note.url);
-    const when = note.published ? note.published.slice(0, 10) : '';
-    const src = [host, when].filter(Boolean).join(' · ');
-    if (src) meta.append(h('span', 'nsrc', src));
     b.append(top, meta);
     b.addEventListener('click', () => openNote(runId, id, b));
     li.append(b);

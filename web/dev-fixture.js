@@ -6,7 +6,14 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import os from 'node:os';
 import { NOTES, LONG_REPORT, SHORT_REPORT } from './dev-fixture-data.js';
+// the real notes code (validation, files, Markdown exports) on a scratch folder: nothing is written under runs/
+import { AnnotationError, annotationCount, buildNotesMd, buildReportWithNotes, readDoc, saveDoc } from '../src/engine/annotations.ts';
+const ANNOT_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'woa-fixture-annot-'));
+const annotDir = (id) => path.join(ANNOT_DIR, id);
+process.on('exit', () => { try { fs.rmSync(ANNOT_DIR, { recursive: true, force: true }); } catch { /* temp folder */ } });
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => process.exit(0));
 
 const PORT = Number(process.env.PORT) || 4399;
 const HOST = '127.0.0.1';
@@ -38,6 +45,75 @@ const modelState = () => ({
   available: LMS ? MODELS : [],
 });
 
+// ---- cloud providers (fake: nothing here talks to a provider; "keys" are only remembered for this process) ----
+const CLOUD = {
+  local: { label: 'On this computer', cloud: false, keyUrl: '' },
+  openai: { label: 'OpenAI', cloud: true, keyUrl: 'https://platform.openai.com/api-keys', env: 'OPENAI_API_KEY', models: ['fixture-openai-large', 'fixture-openai-small'] },
+  gemini: { label: 'Gemini', cloud: true, keyUrl: 'https://aistudio.google.com/apikey', env: 'GEMINI_API_KEY', models: ['fixture-gemini-pro', 'fixture-gemini-flash'] },
+  anthropic: { label: 'Claude', cloud: true, keyUrl: 'https://console.anthropic.com/settings/keys', env: 'ANTHROPIC_API_KEY', models: ['fixture-claude-a', 'fixture-claude-b'] },
+};
+// FIXTURE_ENV_KEY=openai pretends OPENAI_API_KEY is set in the environment; FIXTURE_KEYS=gemini,anthropic pretends keys were saved
+const provKeys = {};
+for (const id of (process.env.FIXTURE_KEYS || '').split(',').filter(Boolean)) if (CLOUD[id]) provKeys[id] = { source: 'store', last4: 'wxyz' };
+if (CLOUD[process.env.FIXTURE_ENV_KEY]) provKeys[process.env.FIXTURE_ENV_KEY] = { source: 'env', last4: 'abcd' };
+const provAck = new Set();
+const provActive = { provider: process.env.FIXTURE_PROVIDER && CLOUD[process.env.FIXTURE_PROVIDER] ? process.env.FIXTURE_PROVIDER : 'local', model: process.env.FIXTURE_PROVIDER ? CLOUD[process.env.FIXTURE_PROVIDER].models[0] : null };
+const provStatus = (id) => {
+  const d = CLOUD[id]; const k = provKeys[id];
+  if (!d.cloud) return { id, label: d.label, cloud: false, configured: true, source: null, hint: '', envVar: null, keyUrl: '', acknowledged: true };
+  return { id, label: d.label, cloud: true, configured: !!k, source: k ? k.source : null, hint: k ? '…' + k.last4 : '', envVar: k && k.source === 'env' ? d.env : null, keyUrl: d.keyUrl, acknowledged: provAck.has(id) };
+};
+// ---- settings: the real src/engine/settings.ts, on the file WOA_CONFIG names (use a scratch copy, never the real woa.config).
+// FIXTURE_LOCK=WOA_FOLLOWUPS,... pretends those variables are set in the environment (so those settings show as locked).
+async function settingsApi(req, res) {
+  if (!process.env.WOA_CONFIG) return json(res, 503, { error: 'the settings fixture needs WOA_CONFIG=<scratch file>' });
+  const st = await import('../src/engine/settings.ts');
+  const runActive = runs.some((r) => r.meta.status === 'running');
+  if (req.method === 'GET') return json(res, 200, { ...st.readSettings(st.defaultCtx(), true), runActive });
+  if (req.method !== 'PUT') return json(res, 405, { error: 'method not allowed' });
+  if (runActive) return json(res, 409, { error: 'a run is active; wait for it to finish before changing settings' });
+  const b = await readBody(req);
+  try { return json(res, 200, { ...st.writeSettings(b.settings, st.defaultCtx(), true).snapshot, runActive }); }
+  catch (e) { return json(res, e.status || 500, { error: e.message }); }
+}
+for (const k of (process.env.FIXTURE_LOCK || '').split(',').filter(Boolean)) process.env[k] ||= k === 'WOA_FOLLOWUPS' ? '1' : '2';
+
+async function providersApi(req, res, parts) {
+  if (parts.length === 0 && req.method === 'GET') return json(res, 200, { active: provActive, providers: Object.keys(CLOUD).map(provStatus) });
+  if (parts[0] === 'active' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (!CLOUD[b.provider]) return json(res, 400, { error: 'unknown provider' });
+    if (runs.some((r) => r.meta.status === 'running')) return json(res, 409, { error: 'a run is active; wait for it to finish before changing the provider' });
+    if (b.provider !== 'local' && !provKeys[b.provider]) return json(res, 409, { error: 'No API key for ' + CLOUD[b.provider].label + '. Add one first.' });
+    provActive.provider = b.provider; provActive.model = b.provider === 'local' ? null : String(b.model || '');
+    return json(res, 200, { active: provActive });
+  }
+  const id = parts[0];
+  if (!CLOUD[id]) return json(res, 404, { error: 'unknown provider' });
+  if (parts[1] === 'key' && req.method === 'PUT') {
+    const b = await readBody(req);
+    if (provKeys[id] && provKeys[id].source === 'env') return json(res, 409, { error: 'The key for ' + CLOUD[id].label + ' comes from the environment variable ' + CLOUD[id].env + '. Change or remove it where it is set; this page cannot.' });
+    const key = typeof b.key === 'string' ? b.key.trim() : '';
+    if (!/^[A-Za-z0-9_.~+/=:-]{8,512}$/.test(key)) return json(res, 400, { error: 'That does not look like an API key (letters, digits and - _ . only, no spaces).' });
+    await new Promise((r) => setTimeout(r, 500));
+    if (/^bad/i.test(key)) return json(res, 422, { error: CLOUD[id].label + ' did not accept this key. Check that you copied all of it. It was not saved.' });
+    provKeys[id] = { source: 'store', last4: key.slice(-4) };
+    return json(res, 200, provStatus(id));
+  }
+  if (parts[1] === 'key' && req.method === 'DELETE') {
+    if (provKeys[id] && provKeys[id].source === 'env') return json(res, 409, { error: 'The key for ' + CLOUD[id].label + ' comes from the environment variable ' + CLOUD[id].env + '. Remove it where it is set; this page cannot.' });
+    delete provKeys[id];
+    if (provActive.provider === id) { provActive.provider = 'local'; provActive.model = null; }
+    return json(res, 200, { ...provStatus(id), active: provActive });
+  }
+  if (parts[1] === 'models' && req.method === 'GET') {
+    if (!provKeys[id]) return json(res, 409, { error: 'No API key for ' + CLOUD[id].label + '. Add one under Providers.' });
+    await new Promise((r) => setTimeout(r, 300));
+    return json(res, 200, { provider: id, models: (CLOUD[id].models || []).map((m) => ({ id: m })), cached: false });
+  }
+  return json(res, 404, { error: 'not found' });
+}
+
 const runs = []; // newest first: { meta, events, notes, report, subs:Set, timer, script, idx }
 
 function pad(n) { return String(n).padStart(2, '0'); }
@@ -63,11 +139,11 @@ function buildScript(task, o) {
   const ev = (type, agent, data) => s.push({ type, agent, data });
   const LENSES = ['practice', 'research', 'technology', 'risks'];
   let noteIdx = 0;
-  const note = (id, agent, round, title, url, summary, body) => {
+  const note = (id, agent, round, title, url, summary, body, followupOf) => {
     const lens = LENSES[noteIdx++ % LENSES.length];
     const published = '2026-0' + (1 + (noteIdx % 9)) + '-1' + (noteIdx % 9);
-    s.push({ fx: (r) => { r.notes[id] = { noteId: id, title, url, by: agent, round, lens, sourceType: 'publication', published, verdict: null, reason: null, quote: 'A short quote from the page.', quoteVerified: true, body }; } });
-    ev('note.saved', agent, { noteId: id, title, url, summary, lens, sourceType: 'publication', published, vendorClaim: id === 'n002', quoteVerified: true });
+    s.push({ fx: (r) => { r.notes[id] = { noteId: id, title, url, by: agent, round, lens, sourceType: 'publication', published, verdict: null, reason: null, quote: 'A short quote from the page.', quoteVerified: true, body, ...(followupOf ? { followupOf } : {}) }; } });
+    ev('note.saved', agent, { noteId: id, title, url, summary, lens, sourceType: 'publication', published, vendorClaim: id === 'n002', quoteVerified: true, ...(followupOf ? { followupOf } : {}) });
   };
   const review = (id, agent, verdict, reason) => {
     s.push({ fx: (r) => { r.notes[id].verdict = verdict; r.notes[id].reason = reason; if (verdict === 'weak') r.notes[id].weakReasons = ['Marketing claims without evidence', 'No independent data']; } });
@@ -78,7 +154,7 @@ function buildScript(task, o) {
     ev('report.updated', 'editor', { version: v, chars: text.length });
   };
 
-  ev('run.started', null, { task, maxRounds: o.maxRounds, maxMinutes: o.maxMinutes, mock: o.mock, model: 'fixture-model-7b', agents: AGENTS, human: { id: 'human', name: 'You' } });
+  ev('run.started', null, { task, maxRounds: o.maxRounds, maxMinutes: o.maxMinutes, mock: o.mock, model: o.prov ? o.prov.model : 'fixture-model-7b', provider: o.prov ? o.prov.provider : o.mock ? 'mock' : 'local', agents: AGENTS, human: { id: 'human', name: 'You' } });
 
   // ---- the person: context at the start, questions before the team starts (it waits a little, then goes on by itself) ----
   const facts = factsOf(o.context);
@@ -130,6 +206,8 @@ function buildScript(task, o) {
   status('editor', 'Splitting the task into questions');
   ev('agent.said', 'editor', { text: 'Questions for round 1:\n1. [practice] What is the current state of the art?', to: 'all' });
   ev('round.started', null, { round: 1, questions: ['What is the current state of the art?', 'Who are the main players and what do they claim?', 'What are the known limitations and risks?'], lenses: ['practice', 'research', 'risks'] });
+  ev('llm.usage', 'editor', { model: o.prov ? o.prov.model : 'fixture-model-7b', promptTokens: 2400, completionTokens: 320, ms: 5200, tokensPerSec: 61.5 });
+  ev('llm.usage', 'scout-a', { model: o.prov ? o.prov.model : 'fixture-model-7b', promptTokens: 5100, completionTokens: 410, ms: 6100, tokensPerSec: 67.2 });
   ev('agent.moved', 'editor', { to: 'desk:editor' });
   ev('agent.moved', 'scout-a', { to: 'internet' });
   status('scout-a', 'Researching 2 question(s)');
@@ -185,6 +263,7 @@ function buildScript(task, o) {
   ev('human.asked', 'editor', { id: 'q003', by: 'editor', round: 2, question: 'Do you count tools that send emails on your behalf as research agents?', why: 'The risks are very different for tools that only read and draft.', assumption: 'No. Only tools that research and draft are covered.', options: ['Yes, include them', 'No, only research and drafting'] });
   ev('agent.said', 'editor', { text: 'Questions for round 2:\n1. [research] Known limitations with numbers', to: 'all' });
   ev('round.started', null, { round: 2, questions: ['Known limitations with numbers', 'Independent benchmarks'], lenses: ['research', 'technology'] });
+  ev('llm.usage', 'judge', { model: o.prov ? o.prov.model : 'fixture-model-7b', promptTokens: 9800, completionTokens: 260, ms: 4100, tokensPerSec: 63.4 });
   ev('agent.moved', 'judge', { to: 'desk:judge' });
   ev('agent.moved', 'scout-a', { to: 'internet' });
   status('scout-a', 'Researching 1 question(s)');
@@ -202,18 +281,34 @@ function buildScript(task, o) {
   fetchOk('scout-b', 'https://example.net/bench', 'Independent benchmark results');
   note('n004', 'scout-b', 2, 'Independent benchmark results', 'https://example.net/bench', 'Third-party numbers.',
     'Independent benchmark shows a *wide spread* between models.');
+  // a follow-up: the benchmark page names a method paper that no planned question covers (Provider.followups, one call per scout and round)
+  status('scout-b', 'Looking for follow-up questions');
+  ev('followup.asked', 'scout-b', { round: 2, question: 'Which method paper does the independent benchmark use for its scoring, and who reviewed it?', lens: 'technology', fromNoteId: 'n004' });
+  ask('scout-b', 'technology', [['benchmark scoring method paper local agents', 5]], 1, 6);
+  fetchOk('scout-b', 'https://example.net/bench-method', 'Benchmark scoring method');
+  note('n005', 'scout-b', 2, 'Benchmark scoring method', 'https://example.net/bench-method', 'How the benchmark scores agents.',
+    'The benchmark scores each agent on 40 tasks and publishes the rubric. Two outside reviewers checked it.', 'n004');
   status('scout-b', 'Summing up what I found');
   ev('agent.moved', 'scout-a', { to: 'table' });
   ev('agent.moved', 'scout-b', { to: 'table' });
   status('scout-a', 'Telling the team what I found');
   ev('agent.said', 'scout-a', { text: 'Got hard numbers this time: roughly 12% accuracy loss past 8k tokens.', to: 'all' });
-  status('skeptic', 'Reviewing 2 note(s)');
+  status('skeptic', 'Reviewing 3 note(s)');
   review('n003', 'skeptic', 'keep', 'Quantified, links to a study.');
   review('n004', 'skeptic', 'reject', 'Benchmark is run by a vendor, not independent.');
-  ev('agent.said', 'skeptic', { text: 'n003 keep: Quantified, links to a study.\nn004 reject: Benchmark is run by a vendor', to: 'editor' });
+  review('n005', 'skeptic', 'keep', 'Names the rubric and the reviewers.');
+  ev('agent.said', 'skeptic', { text: 'n003 keep: Quantified, links to a study.\nn004 reject: Benchmark is run by a vendor\nn005 keep: Names the rubric and the reviewers.', to: 'editor' });
   ev('agent.moved', 'editor', { to: 'desk:editor' });
   sections(2, [['What is practical today', ['n001', 'n002'], true], ['Known limits', ['n001', 'n003']]]);
-  report(3, '# Report\n\n## Overview\n\nLocal agent systems are practical today [n001]. Vendor claims remain weakly supported [n002].' + (facts.length ? ' For a studio of your size [c001] the main question is budget, not capability.' : '') + '\n\n## Limitations\n\nAccuracy drops by about **12%** beyond 8k tokens [n003].\n\n- Context length is the main constraint [n001, n003]\n- Adjacent forms [n001][n003] and a short id [n1] and a spaced list [n003 , n4]\n- A citation to a note that does not exist [n099]\n\n## Section 1\n\nFiller paragraph 1 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 2\n\nFiller paragraph 2 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 3\n\nFiller paragraph 3 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 4\n\nFiller paragraph 4 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 5\n\nFiller paragraph 5 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 6\n\nFiller paragraph 6 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## End\n\nMore at [example](https://example.net) and `inline code`. Last cite [n004].\n' + humanTail(facts));
+  // the moderator: n005 is usable but the first draft did not cite it; the editor adds it to "Known limits"
+  status('skeptic', 'Checking the drawer for unused notes');
+  ev('agent.said', 'skeptic', { text: 'We left 1 usable note in the drawer. 1 would add to the report:\n- n005 adds a new fact (Known limits): It names the rubric and the outside reviewers that no section mentions.', to: 'editor' });
+  ev('report.section', 'editor', { round: 2, heading: 'Known limits', noteIds: ['n001', 'n003', 'n005'], cached: false, moderator: true });
+  status('editor', 'Adding notes from the drawer');
+  ev('report.section.done', 'editor', { round: 2, heading: 'Known limits', ok: true });
+  ev('report.deduped', 'editor', { round: 2, stage: 'draft', removed: 1, sections: [{ heading: 'Section 2', removed: 1 }] });
+  ev('notes.unused', 'skeptic', { round: 2, uncited: 1, picked: [{ noteId: 'n005', section: 'Known limits', isNew: false, kind: 'fact', reason: 'It names the rubric and the outside reviewers that no section mentions.', placed: true }], placed: 1, later: [] });
+  report(3, '# Report\n\n## Overview\n\nLocal agent systems are practical today [n001]. Vendor claims remain weakly supported [n002].' + (facts.length ? ' For a studio of your size [c001] the main question is budget, not capability.' : '') + '\n\n## Limitations\n\nAccuracy drops by about **12%** beyond 8k tokens [n003].\n\n- Context length is the main constraint [n001, n003]\n- Adjacent forms [n001][n003] and a short id [n1] and a spaced list [n003 , n4]\n- A citation to a note that does not exist [n099]\n\n## Section 1\n\nFiller paragraph 1 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 2\n\nFiller paragraph 2 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 3\n\nFiller paragraph 3 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 4\n\nFiller paragraph 4 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 5\n\nFiller paragraph 5 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## Section 6\n\nFiller paragraph 6 so the report scrolls. Local agents need long context and careful tooling, and every claim should point at a note.\n\n## End\n\nMore at [example](https://example.net) and `inline code`. Last cite [n004]. The benchmark scores 40 tasks with a published rubric [n005].\n' + humanTail(facts));
   status('reader', 'Reading the report as a newcomer');
   ev('report.reviewed', 'reader', { round: 2, terms: [{ term: 'Token', explanation: 'A small piece of text, roughly three quarters of a word.' }], unclear: [] });
   status('judge', 'Judging the report');
@@ -231,6 +326,7 @@ function publish(run, e) {
   run.events.push(event);
   const m = run.meta;
   m.eventCount = run.events.length;
+  if (e.type === 'llm.usage') { m.usage.inputTokens += e.data.promptTokens || 0; m.usage.outputTokens += e.data.completionTokens || 0; m.usage.calls++; }
   if (e.type === 'round.started') m.round = e.data.round;
   if (e.type === 'judge.verdict') m.lastScore = e.data.score;
   if (e.type === 'tool.called' && e.data.tool === 'fetch_page') m.pagesRead = (m.pagesRead || 0) + 1;
@@ -320,7 +416,7 @@ function step(run) {
 function createRun(task, o) {
   const id = newId();
   const run = {
-    meta: { id, task, status: 'running', reason: null, startedAt: new Date().toISOString(), finishedAt: null, maxRounds: o.maxRounds, maxMinutes: o.maxMinutes, mock: o.mock, model: 'fixture-model-7b', round: 0, lastScore: null, eventCount: 0, title: null, depth: o.depth, noteCount: 0, usableNoteCount: 0, pagesRead: 0, reportChars: 0 },
+    meta: { id, task, status: 'running', reason: null, startedAt: new Date().toISOString(), finishedAt: null, maxRounds: o.maxRounds, maxMinutes: o.maxMinutes, mock: o.mock, model: o.prov ? o.prov.model : 'fixture-model-7b', provider: o.prov ? o.prov.provider : o.mock ? 'mock' : 'local', usage: { inputTokens: 0, outputTokens: 0, calls: 0 }, round: 0, lastScore: null, eventCount: 0, title: null, depth: o.depth, noteCount: 0, usableNoteCount: 0, pagesRead: 0, reportChars: 0 },
     events: [], notes: {}, report: '', subs: new Set(), timer: null, script: buildScript(task, o), idx: 0, instant: !!o.instant, instantBase: o.instantBase || 0,
     o, hold: null, human: { facts: [], questions: [], inputs: [], waiting: null, context: o.context || '', commentSeq: 0 },
   };
@@ -378,8 +474,11 @@ const server = http.createServer(async (req, res) => {
 
   const parts = p.slice(5).split('/').filter(Boolean); // after /api/
   if (parts[0] === 'config' && req.method === 'GET') {
-    return json(res, 200, { llmUrl: 'http://localhost:1234/v1', model: model.selected, search: 'ddg', mockForced: false, llmReachable: process.env.FIXTURE_LLM_DOWN ? false : true });
+    if (provActive.provider !== 'local') return json(res, 200, { llmUrl: 'http://localhost:1234/v1', model: provActive.model, provider: provActive.provider, search: 'ddg', mockForced: false, llmReachable: null, parallel: 2 });
+    return json(res, 200, { llmUrl: 'http://localhost:1234/v1', model: model.selected, provider: 'local', search: 'ddg', mockForced: false, llmReachable: process.env.FIXTURE_LLM_DOWN ? false : true });
   }
+  if (parts[0] === 'providers') return providersApi(req, res, parts.slice(1));
+  if (parts[0] === 'settings' && parts.length === 1) return settingsApi(req, res); // the real settings code on a scratch WOA_CONFIG (see settingsApi)
   if (parts[0] === 'services' && req.method === 'GET') {
     const managed = !!process.env.FIXTURE_MANAGED;
     return json(res, 200, { managed, phase: 'ready', runActive: runs.some((r) => r.meta.status === 'running'), model: { state: 'ready', detail: '' }, search: { provider: 'ddg', state: managed ? 'unavailable' : 'ready', detail: managed ? 'SearXNG container not running; using DuckDuckGo' : '' } });
@@ -430,17 +529,27 @@ const server = http.createServer(async (req, res) => {
   if (parts[0] !== 'runs') return json(res, 404, { error: 'not found' });
 
   if (parts.length === 1) {
-    if (req.method === 'GET') return process.env.FIXTURE_RUNS_ERROR ? json(res, 500, { error: 'could not read the runs folder' }) : json(res, 200, runs.map((r) => r.meta));
+    if (req.method === 'GET') return process.env.FIXTURE_RUNS_ERROR ? json(res, 500, { error: 'could not read the runs folder' }) : json(res, 200, runs.map((r) => ({ ...r.meta, annotationCount: annotationCount(annotDir(r.meta.id)) })));
     if (req.method === 'POST') {
       const b = await readBody(req);
       const task = typeof b.task === 'string' ? b.task.trim() : '';
       if (!task) return json(res, 400, { error: 'task is required' });
       if (runs.some((r) => r.meta.status === 'running')) return json(res, 409, { error: 'a run is already active' });
-      if (!b.mock && LMS && !model.loaded.length) return json(res, 409, { error: 'no model loaded' });
+      let prov = null;
+      if (!b.mock && provActive.provider !== 'local') {
+        const st = provStatus(provActive.provider);
+        if (!st.configured) return json(res, 409, { error: 'No API key for ' + st.label + '. Add one under Providers.' });
+        if (!provActive.model) return json(res, 409, { error: 'Choose a ' + st.label + ' model first.' });
+        if (!st.acknowledged) {
+          if (b.cloudAck !== true) return json(res, 409, { error: 'Confirm first: this run sends your task, the pages the team reads and its notes to ' + st.label + '.', needsAck: true, provider: st.id });
+          provAck.add(st.id);
+        }
+        prov = { provider: st.id, model: provActive.model };
+      } else if (!b.mock && LMS && !model.loaded.length) return json(res, 409, { error: 'no model loaded' });
       const D = { quick: [2, 45], standard: [4, 150], overnight: [8, 480] }[b.depth] || [6, 480];
       if (b.context != null && (typeof b.context !== 'string' || b.context.length > 2000)) return json(res, 400, { error: 'context must be a string of at most 2000 characters' });
       if (b.intakeWaitSec != null && !(Number.isFinite(b.intakeWaitSec) && b.intakeWaitSec >= 0 && b.intakeWaitSec <= 600)) return json(res, 400, { error: 'intakeWaitSec must be between 0 and 600' });
-      const run = createRun(task, { maxRounds: Number(b.maxRounds) || D[0], maxMinutes: Number(b.maxMinutes) || D[1], mock: !!b.mock, depth: b.depth, context: (b.context || '').trim(), intakeWaitSec: Number(b.intakeWaitSec) || 0 });
+      const run = createRun(task, { maxRounds: Number(b.maxRounds) || D[0], maxMinutes: Number(b.maxMinutes) || D[1], mock: !!b.mock, depth: b.depth, context: (b.context || '').trim(), intakeWaitSec: Number(b.intakeWaitSec) || 0, prov });
       return json(res, 201, run.meta);
     }
   }
@@ -448,7 +557,7 @@ const server = http.createServer(async (req, res) => {
   if (!run) return json(res, 404, { error: 'run not found' });
   const sub = parts[2];
 
-  if (!sub && req.method === 'GET') return json(res, 200, { ...run.meta, human: { id: 'human', name: 'You' }, context: run.human.context, facts: run.human.facts, questions: run.human.questions, inputs: run.human.inputs, waiting: run.human.waiting });
+  if (!sub && req.method === 'GET') return json(res, 200, { ...run.meta, annotationCount: annotationCount(annotDir(run.meta.id)), human: { id: 'human', name: 'You' }, context: run.human?.context, facts: run.human?.facts || [], questions: run.human?.questions || [], inputs: run.human?.inputs || [], waiting: run.human?.waiting || false });
   if (sub === 'human' && req.method === 'POST') {
     const b = await readBody(req);
     const H = run.human;
@@ -493,7 +602,28 @@ const server = http.createServer(async (req, res) => {
   if (!sub && req.method === 'DELETE') {
     if (run.meta.status === 'running') return json(res, 409, { error: 'cannot delete the active run' });
     runs.splice(runs.indexOf(run), 1);
+    try { fs.rmSync(annotDir(run.meta.id), { recursive: true, force: true }); } catch { /* none */ }
     return json(res, 200, { ok: true });
+  }
+  if (sub === 'annotations' || sub === 'my-notes.md' || sub === 'report-with-notes.md') {
+    const dir = annotDir(run.meta.id);
+    const info = { id: run.meta.id, title: run.meta.title ?? null, task: run.meta.task, startedAt: run.meta.startedAt };
+    if (sub === 'annotations' && req.method === 'GET') return json(res, 200, { ...readDoc(dir).doc, damaged: readDoc(dir).damaged });
+    if (sub === 'annotations' && req.method === 'PUT') {
+      if (process.env.FIXTURE_ANNOT_FAIL) return json(res, 500, { error: 'could not save the notes (fixture: FIXTURE_ANNOT_FAIL)' });
+      const b = await readBody(req);
+      try { return json(res, 200, { ...saveDoc(dir, b, info, run.report), damaged: false }); }
+      catch (e) { if (e instanceof AnnotationError) return json(res, e.status, { error: e.message, ...(e.current ? { current: e.current } : {}) }); throw e; }
+    }
+    if (sub !== 'annotations' && req.method === 'GET') {
+      const { doc } = readDoc(dir);
+      const text = sub === 'my-notes.md' ? buildNotesMd(info, run.report, doc) : buildReportWithNotes(run.report, doc);
+      const hd = { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-store' };
+      if (url.searchParams.get('download') === '1') hd['content-disposition'] = `attachment; filename="${run.meta.id}${sub === 'my-notes.md' ? '-my-notes' : '-with-notes'}.md"`;
+      res.writeHead(200, hd);
+      return res.end(text);
+    }
+    return json(res, 405, { error: 'method not allowed' });
   }
   if (sub === 'stop' && req.method === 'POST') { stopRun(run); return json(res, 200, run.meta); }
   if (sub === 'events') {

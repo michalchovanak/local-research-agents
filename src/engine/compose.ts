@@ -6,8 +6,10 @@ import { LENS_HEADINGS, LENS_IDS, shortTopic } from './lenses.ts';
 import { mapPool, parallelism } from './parallel.ts';
 import { normForQuote } from './pages.ts';
 import { excessSentences, fixCitationSpacing, normalizeCitations, numbersToDigits, overlongItems, polishText, REC_MAX_SENTENCES, sanitizeCitations, stripFences } from './report.ts';
+import { dedupSections } from './dedup.ts';
+import type { DedupOutput } from './dedup.ts';
 import type { SectionCache } from './store.ts';
-import type { Ctx, Note, OutlineInput, Provider, RawOutline } from './types.ts';
+import type { Ctx, Note, OutlineInput, Provider, RawOutline, SectionHint } from './types.ts';
 
 export const RECOMMENDATION_HEADING = 'Recommendation';
 export const NOT_FOUND_HEADING = 'What we could not find out';
@@ -36,11 +38,23 @@ export interface DocSection {
   source: 'cache' | 'llm' | 'static' | 'placeholder';
   /** cache key; null for sections that are never cached */
   key: string | null;
+  /** the text as written, set only while the repeated-sentence pass has shortened `text` (the pass always starts from this) */
+  full?: string;
+  /** sentences the repeated-sentence pass removed from the current text (carried over a revision, which starts from the shortened text) */
+  dropped?: number;
+  carried?: number;
 }
 export interface Doc {
   title: string;
   recommendation: DocSection;
   sections: DocSection[];
+  /** what the last repeated-sentence pass removed (see dedupDoc) */
+  dedup?: DedupResult;
+}
+
+export interface DedupResult {
+  removed: number;
+  sections: { heading: string; removed: number }[];
 }
 
 export interface ComposeEnv {
@@ -214,7 +228,18 @@ async function buildSection(env: ComposeEnv, o: OutlineSection, byId: Map<string
   return sec;
 }
 
-async function writeSection(env: ComposeEnv, o: OutlineSection, byId: Map<string, Note>, input: OutlineInput): Promise<DocSection> {
+/**
+ * The moderator's rewrite of ONE section: the section's notes plus the picked ones, written through the same machinery as every
+ * section (same prompt, cache, polish). The cache key covers the added notes and the moderator's reasons, so a rewrite never
+ * overwrites the plain section of the same heading. Every picked note must be cited, else the section stays as it was: null.
+ */
+export async function rewriteSection(env: ComposeEnv, o: OutlineSection, byId: Map<string, Note>, input: OutlineInput, hints: SectionHint[]): Promise<DocSection | null> {
+  const sec = await writeSection(env, o, byId, input, { hints, mustCite: hints.map((h) => h.noteId) });
+  env.ctx.sectionDone?.({ heading: o.heading, ok: sec.source !== 'placeholder' });
+  return sec.source === 'placeholder' ? null : sec;
+}
+
+async function writeSection(env: ComposeEnv, o: OutlineSection, byId: Map<string, Note>, input: OutlineInput, extra?: { hints: SectionHint[]; mustCite: string[] }): Promise<DocSection> {
   const { ctx, p } = env;
   const notes = o.noteIds.map((id) => byId.get(id)).filter((n): n is Note => !!n);
   const nf = isNotFound(o.heading);
@@ -223,20 +248,21 @@ async function writeSection(env: ComposeEnv, o: OutlineSection, byId: Map<string
     ctx.sectionEvent({ ...base, cached: false });
     return { ...base, text: nf ? notFoundText(input.missing, input.uncovered, input.assumptions ?? []) : EMPTY_SECTION, source: 'static', key: null };
   }
-  const key = nf ? null : sectionKey(o.heading, notes, ctx.human?.()?.instructionsFor(o.heading) ?? []);
+  const hintKey = (extra?.hints ?? []).map((h) => `moderator ${h.noteId} ${h.kind}: ${h.reason}`);
+  const key = nf ? null : sectionKey(o.heading, notes, [...(ctx.human?.()?.instructionsFor(o.heading) ?? []), ...hintKey]);
   const hit = key ? env.cache.sections[key] : undefined;
   if (hit && hit.text) {
-    ctx.sectionEvent({ ...base, cached: true });
+    ctx.sectionEvent({ ...base, cached: true, ...(extra ? { moderator: true } : {}) });
     return { ...base, text: polishSection(hit.text, o.heading), source: 'cache', key };
   }
-  ctx.sectionEvent({ ...base, cached: false });
+  ctx.sectionEvent({ ...base, cached: false, ...(extra ? { moderator: true } : {}) });
   ctx.status('editor', `Writing: ${o.heading}`);
   ctx.checkpoint();
   const ids = new Set(notes.map((n) => n.noteId));
   const text = await attempt(
     `section "${o.heading}"`,
-    () => p.section(ctx, { heading: o.heading, notes, ...(nf ? { missing: input.missing.filter((m) => !isGateReason(m)), uncovered: input.uncovered, assumptions: input.assumptions ?? [] } : {}) }),
-    (t) => t.length >= 20 && [...citedIds(t)].some((id) => ids.has(id)),
+    () => p.section(ctx, { heading: o.heading, notes, ...(extra ? { hints: extra.hints } : {}), ...(nf ? { missing: input.missing.filter((m) => !isGateReason(m)), uncovered: input.uncovered, assumptions: input.assumptions ?? [] } : {}) }),
+    (t) => t.length >= 20 && [...citedIds(t)].some((id) => ids.has(id)) && (extra?.mustCite ?? []).every((id) => citedIds(t).has(id)),
     (t) => polishSection(t, o.heading),
   );
   if (!text) return { ...base, text: SECTION_PLACEHOLDER, source: 'placeholder', key: null };
@@ -304,7 +330,41 @@ export async function buildDraft(env: ComposeEnv, usable: Note[], input: Outline
     (e) => env.ctx.cancelLanes?.(e),
   );
   const recommendation = await buildRecommendation(env, sections, usable);
-  return { title: outline.title, recommendation, sections };
+  const doc: Doc = { title: outline.title, recommendation, sections };
+  dedupDoc(doc);
+  return doc;
+}
+
+/**
+ * Removes sentences of later sections that repeat a sentence of an earlier section (see dedup.ts for the rule). Never touches the
+ * Recommendation or "What we could not find out". Deterministic and repeatable: it always starts from the text as written
+ * (`full`), so running it again after a revision or a moderator rewrite is safe, and the section cache (which holds the text as
+ * written) never gets the removed sentences back or loses them for good: when the earlier sentence goes away in a later round, the
+ * later one is simply kept again. Sets and returns `doc.dedup`.
+ */
+export function dedupDoc(doc: Doc): DedupResult {
+  const body = doc.sections.filter((s) => (s.source === 'llm' || s.source === 'cache') && !isNotFound(s.heading));
+  const outs: DedupOutput[] = dedupSections(body.map((s) => ({ heading: s.heading, text: s.full ?? s.text })));
+  const result: DedupResult = { removed: 0, sections: [] };
+  body.forEach((s, i) => {
+    const base = s.full ?? s.text;
+    const o = outs[i];
+    if (o.removed > 0) {
+      const text = polishSection(o.text, s.heading);
+      s.full = base;
+      s.text = text;
+    } else if (s.full !== undefined) {
+      s.text = s.full;
+      delete s.full;
+    }
+    s.dropped = (s.carried ?? 0) + o.removed;
+    if (s.dropped > 0) {
+      result.removed += s.dropped;
+      result.sections.push({ heading: s.heading, removed: s.dropped });
+    }
+  });
+  doc.dedup = result;
+  return result;
 }
 
 /** Markdown of the draft: title, Recommendation first, then the sections; citations to unknown note ids are removed. */
@@ -362,6 +422,8 @@ export async function reviseSections(env: ComposeEnv, doc: Doc, unclear: string[
     );
     if (!text) continue;
     sec.text = text;
+    sec.carried = sec.dropped ?? sec.carried ?? 0; // the revision starts from the shortened text; the repeated-sentence pass runs again on it
+    delete sec.full;
     revised.push(sec.heading);
     if (sec.key && env.cache.sections[sec.key]) {
       env.cache.sections[sec.key].text = text;

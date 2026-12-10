@@ -27,6 +27,22 @@ const MOCK_QUESTIONS: Record<string, RawAsked[]> = {
   verdict: [{ question: 'Which tools do you already use?', why: 'Tools that fit your existing setup are cheaper to adopt.', assumption: 'We assume you use no specialised tool yet.', options: [] }],
 };
 
+/** wording of the mock's follow-up questions: twelve different questions, so that three rounds never repeat one */
+const FOLLOWUP_BANK = [
+  'Which named author wrote the report behind {id}, and what else did that author publish?',
+  'How were the figures in {id} measured, and which independent reviewers checked them?',
+  'What did critics or competitors reply publicly to the claim in {id}?',
+  'Which dataset or survey sample does {id} rely on, and who paid for it?',
+  'When was the page behind {id} last updated, and what changed since the earlier version?',
+  'Which regulators or standards bodies comment on the issue raised in {id}?',
+  'What pricing tiers or licence terms are linked from the source of {id}?',
+  'Which conference talk or interview explains the background of {id} in the speaker\'s own words?',
+  'Where does the source of {id} disagree with industry analysts, and on which numbers?',
+  'What case studies with named customers support the statement in {id}?',
+  'Which earlier version or archived copy of the source of {id} shows a different claim?',
+  'What does the documentation or changelog cited around {id} say about limits and known bugs?',
+];
+
 export function createMockProvider(): Provider {
   let tick = 0;
   const pause = (ctx: Ctx) => {
@@ -56,15 +72,19 @@ export function createMockProvider(): Provider {
       await pause(ctx);
       const out: Question[] = underCovered(input.coverage).map((lens) => templateQuestion(lens, ctx.task));
       input.missing.forEach((m, i) => out.push({ text: m, lens: LENS_IDS[(ctx.round + i) % LENS_IDS.length] }));
+      // open threads (notes the report left out): one extra question about the first one, so the next round visibly picks it up
+      if (input.threads?.length && out.length < 6) out.push({ text: `Which independent source confirms or extends this open thread: ${input.threads[0].replace(/\s+/g, ' ').slice(0, 90)}?`, lens: LENS_IDS[ctx.round % LENS_IDS.length] });
       return out.slice(0, 6);
     },
 
-    async scout(ctx, agent, questions) {
+    async scout(ctx, agent, questions, opts) {
       // same shape as the real harvest: 3 queries -> extra sources -> the pick -> fetch each page -> note (or a "no note" reason)
-      const count = 3;
+      const chase = !!opts?.followup;
+      const count = chase ? questions.length : 3;
       const saved: string[] = [];
       for (let k = 0; k < count; k++) {
-        const q = questions[(k + (agent === 'scout-a' ? 0 : 1)) % questions.length];
+        const q = chase ? questions[k] : questions[(k + (agent === 'scout-a' ? 0 : 1)) % questions.length];
+        const tag = chase ? 'f' : '';
         ctx.status(agent, `Planning searches for a ${q.lens} question`);
         for (const [i, angle] of ['', 'report', 'interview'].entries()) {
           const query = `${short(ctx.task, 40)} ${angle} ${k + 1}`.replace(/\s+/g, ' ').trim();
@@ -81,7 +101,7 @@ export function createMockProvider(): Provider {
           });
         }
         ctx.say(agent, `Reading 2 of 12 candidates for the ${q.lens} question:\n1. Mock source ${k + 1} (example.org)\n2. Mock source ${k + 1}b (example.net)`);
-        const url = `https://example.org/mock/r${ctx.round}-${agent}-${k + 1}`;
+        const url = `https://example.org/mock/r${ctx.round}-${agent}-${tag}${k + 1}`;
         ctx.status(agent, `Reading ${url.replace('https://', '')}`.slice(0, 80));
         await ctx.callTool(agent, 'fetch_page', url, async () => {
           await pause(ctx);
@@ -89,9 +109,10 @@ export function createMockProvider(): Provider {
         });
         ctx.status(agent, 'Saving a note');
         const note = ctx.saveNote(agent, {
-          title: `Mock finding r${ctx.round}.${agent === 'scout-a' ? 'A' : 'B'}${k + 1} (${q.lens})`,
+          title: chase ? `Mock deeper finding r${ctx.round}.${agent === 'scout-a' ? 'A' : 'B'}${tag}${k + 1} (${q.lens})` : `Mock finding r${ctx.round}.${agent === 'scout-a' ? 'A' : 'B'}${k + 1} (${q.lens})`,
           url,
           lens: q.lens,
+          ...(q.followupOf ? { followupOf: q.followupOf } : {}),
           sourceType: MOCK_SOURCES[(ctx.round + k + (agent === 'scout-a' ? 0 : 2)) % MOCK_SOURCES.length],
           vendorClaim: k === 2 && agent === 'scout-b' && ctx.round === 1,
           published: `${new Date().getFullYear()}-${String(1 + ((ctx.round + k) % 12)).padStart(2, '0')}`,
@@ -102,7 +123,7 @@ export function createMockProvider(): Provider {
         saved.push(note.noteId);
         await pause(ctx);
         // the second pick of the first question yields no note, with a visible reason
-        if (k === 0) {
+        if (k === 0 && !chase) {
           const second = `https://example.net/mock/r${ctx.round}-${agent}-skip`;
           await ctx.callTool(agent, 'fetch_page', second, async () => {
             await pause(ctx);
@@ -111,6 +132,7 @@ export function createMockProvider(): Provider {
           ctx.toolResult(agent, 'save_note', false, 'no note: page has nothing on the question (example.net)');
         }
       }
+      if (chase) return `I chased ${questions.length} follow-up question(s) and saved ${saved.join(', ')}.`;
       // one lead follow-up on a lead found on the first page of this round (one hop only): 1 search + 1 page
       const first = ctx.notes().find((n) => n.noteId === saved[0]);
       if (first) {
@@ -137,6 +159,29 @@ export function createMockProvider(): Provider {
         await pause(ctx);
       }
       return `I saved ${saved.length} notes (${saved.join(', ')}) on: ${questions.map((q) => q.text.slice(0, 50)).join(' / ')}. One page gave no note.`;
+    },
+
+    async followups(ctx, agent, input) {
+      // deterministic: one question each about the first two notes of the scout's round; the wording differs by round, scout and note
+      ctx.status(agent, 'Looking for follow-up questions');
+      await pause(ctx);
+      return input.notes.slice(0, 2).map((n, i) => ({
+        fromNoteId: n.noteId,
+        question: FOLLOWUP_BANK[((ctx.round - 1) * 4 + (agent === 'scout-a' ? 0 : 2) + i) % FOLLOWUP_BANK.length].replace('{id}', n.noteId),
+      }));
+    },
+
+    async moderate(ctx, input) {
+      ctx.status('skeptic', 'Checking the drawer for unused notes');
+      await pause(ctx);
+      // deterministic: the first note is a new fact for its own lens section, the second disagrees with the report, the third goes to a new section
+      const heads = new Set(input.sections.map((s) => s.heading));
+      const [a, b, c] = input.notes;
+      const picks = [];
+      if (a) picks.push({ noteId: a.noteId, kind: 'fact', section: (a.lens && LENS_HEADINGS[a.lens]) || input.sections[0]?.heading || 'new', reason: 'It names a figure that no section of the report uses.' });
+      if (b) picks.push({ noteId: b.noteId, kind: 'contradiction', section: (b.lens && heads.has(LENS_HEADINGS[b.lens]) && LENS_HEADINGS[b.lens]) || input.sections[0]?.heading || 'new', reason: 'It gives a different figure than the report does.' });
+      if (c && input.max >= 3 && heads.size < 7) picks.push({ noteId: c.noteId, kind: 'consequence', section: 'new', heading: 'Further angles', reason: 'It draws a consequence that no section mentions.' });
+      return { picks, later: input.notes.slice(3, 4).map((n) => ({ noteId: n.noteId, reason: 'Relevant, but it needs a second source first.' })) };
     },
 
     async review(ctx, notes) {
@@ -172,9 +217,20 @@ export function createMockProvider(): Provider {
 
     async section(ctx, input) {
       await pause(ctx);
-      const lines = input.notes.map((n) => `${n.title}: ${n.body.split('\n').pop()?.slice(0, 140) ?? ''} [${n.noteId}]${n.weakReasons?.length ? ` (according to the source; ${n.weakReasons.join(', ')})` : ''}`);
+      // every 7th note id is left out of the first draft (so the moderator has something to find); a note the moderator added is always used
+      const added = new Set((input.hints ?? []).map((x) => x.noteId));
+      const left = input.notes.filter((n) => added.has(n.noteId) || Number(n.noteId.slice(1)) % 7 !== 0);
+      const used = left.length ? left : input.notes.slice(0, 1);
+      const lines = used.map((n) => `${n.title}: ${n.body.split('\n').pop()?.slice(0, 140) ?? ''} [${n.noteId}]${n.weakReasons?.length ? ` (according to the source; ${n.weakReasons.join(', ')})` : ''}`);
       const ins = ctx.human?.().instructionsFor(input.heading) ?? [];
-      return `Mock sections list one fictional finding per note.\n\n${lines.map((l) => `- ${l}`).join('\n')}` + (ins.length ? `\n\nWriter note applied: ${ins.join('; ')} [${input.notes[0]?.noteId}]` : '');
+      // the same background sentence with the same citation in every section: the repeated-sentence pass keeps it in the first one only
+      const shared = ctx.notes().find((n) => n.verdict === 'keep' || n.verdict === 'weak');
+      const background = shared ? `\n\nEvery finding in this mock run is invented test data that only exercises the research pipeline [${shared.noteId}]. This section holds ${used.length} of them.` : '';
+      const disagree = (input.hints ?? []).filter((x) => x.kind === 'contradiction').map((x) => {
+        const other = used.find((n) => n.noteId !== x.noteId);
+        return `\n\nThe sources disagree here: ${used.find((n) => n.noteId === x.noteId)?.title ?? x.noteId} [${x.noteId}] gives a different figure than ${other?.title ?? 'the other notes'}${other ? ` [${other.noteId}]` : ''}. Both are shown; neither is preferred.`;
+      });
+      return `Mock sections list one fictional finding per note.\n\n${lines.map((l) => `- ${l}`).join('\n')}${background}${disagree.join('')}` + (ins.length ? `\n\nWriter note applied: ${ins.join('; ')} [${used[0]?.noteId}]` : '');
     },
 
     async recommend(ctx, sections, notes) {

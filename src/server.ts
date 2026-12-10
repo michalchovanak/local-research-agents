@@ -3,16 +3,18 @@
 import http from 'node:http';
 import { parallelism } from './engine/parallel.ts';
 import { readFile, stat } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { extname, join, resolve, sep } from 'node:path';
 import { probeModels, llmUrl } from './engine/llm.ts';
 import { LmsError, getModelState, loadModel, unloadModels } from './engine/lms.ts';
 import { startRun } from './engine/run.ts';
+import { KeyChangeError, PROVIDER_IDS, ProviderError, acknowledge, getActive, isCloud, isProviderId, listModels, providerStatus, readSettings, removeKey, saveKey, scrub, setActive } from './engine/providers.ts';
+import type { ProviderId } from './engine/providers.ts';
 import { HumanError, applyHumanBody, commentOnFinished } from './engine/humanflow.ts';
 import { MAX_CONTEXT_CHARS, MAX_INTAKE_WAIT_SEC, intakeWaitDefault, parseHumanBody } from './engine/human.ts';
 import { DEPTH_PRESETS } from './engine/types.ts';
 import type { DepthPreset } from './engine/types.ts';
-import { loadConfigFile } from './engine/config.ts';
+import { configPath, loadConfigFile } from './engine/config.ts';
+import { SettingsError, defaultCtx, readSettings as readConfigSettings, syncEnv, writeSettings as writeConfigSettings } from './engine/settings.ts';
 import { detectHardware, hardwareLine } from './engine/hardware.ts';
 import { CATALOG } from './engine/model-catalog.ts';
 import { installedFit, recommend } from './engine/recommend.ts';
@@ -33,7 +35,10 @@ import {
   subscribe,
   webRoot,
   NOTE_ID_RE,
+  runPath,
 } from './engine/store.ts';
+import { AnnotationError, annotationCount, buildNotesMd, buildReportWithNotes, notesFile, readDoc, saveDoc } from './engine/annotations.ts';
+import { writeFileSync } from 'node:fs';
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8',
@@ -155,16 +160,137 @@ function openStream(req: http.IncomingMessage, res: http.ServerResponse, runId: 
   res.on('error', cleanup);
 }
 
+/** Checks before a run sends the research to a cloud provider: a key, a model, and the user's one-time confirmation. */
+async function cloudStart(provider: ProviderId, model: string | null, ack: boolean): Promise<{ status: number; error?: Record<string, unknown> }> {
+  const st = await providerStatus(provider);
+  if (!st.configured) return { status: 409, error: { error: `No API key for ${st.label}. Add one under Providers.` } };
+  if (!model) return { status: 409, error: { error: `Choose a ${st.label} model first.` } };
+  if (!st.acknowledged) {
+    if (!ack) return { status: 409, error: { error: `Confirm first: this run sends your task, the pages the team reads and its notes to ${st.label}.`, needsAck: true, provider } };
+    acknowledge(provider);
+  }
+  return { status: 200 };
+}
+
+function localHost(req: http.IncomingMessage): boolean {
+  try {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL('http://' + (req.headers.host ?? '')).hostname);
+  } catch {
+    return false;
+  }
+}
+
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_.:@/+-]{0,199}$/;
+
+/** /api/providers/... Every route here, reads included, refuses a foreign Origin (they reveal which keys exist). Keys are never in a response. */
+async function handleProviders(req: http.IncomingMessage, res: http.ServerResponse, parts: string[], method: string): Promise<void> {
+  if (!sameOrigin(req) || !localHost(req)) return fail(res, 403, 'cross-origin request refused');
+  try {
+    if (parts.length === 0) {
+      if (method !== 'GET') return fail(res, 405, 'method not allowed');
+      const [list, act] = [await Promise.all(PROVIDER_IDS.map((id) => providerStatus(id))), getActive()];
+      return sendJson(res, 200, { active: act, providers: list });
+    }
+    if (parts.length === 1 && parts[0] === 'active') {
+      if (method !== 'POST') return fail(res, 405, 'method not allowed');
+      const body = await jsonBody(req, res, 10_000);
+      if (!body) return;
+      if (!isProviderId(body.provider)) return fail(res, 400, 'provider must be one of: ' + PROVIDER_IDS.join(', '));
+      if (activeRun()) return fail(res, 409, 'a run is active; wait for it to finish before changing the provider');
+      let model: string | null = null;
+      if (body.provider !== 'local') {
+        const st = await providerStatus(body.provider);
+        if (!st.configured) return fail(res, 409, `No API key for ${st.label}. Add one first.`);
+        if (typeof body.model !== 'string' || !MODEL_ID_RE.test(body.model.trim())) return fail(res, 400, 'model must be a model id from the provider list');
+        model = body.model.trim();
+      }
+      setActive(body.provider, model);
+      return sendJson(res, 200, { active: getActive() });
+    }
+    const id = parts[0];
+    if (!isProviderId(id)) return fail(res, 404, 'unknown provider');
+    if (parts.length === 2 && parts[1] === 'key') {
+      if (method === 'PUT') {
+        const body = await jsonBody(req, res, 4_000);
+        if (!body) return;
+        await saveKey(id, body.key);
+        return sendJson(res, 200, await providerStatus(id));
+      }
+      if (method === 'DELETE') {
+        await removeKey(id);
+        return sendJson(res, 200, { ...(await providerStatus(id)), active: getActive() });
+      }
+      return fail(res, 405, 'method not allowed');
+    }
+    if (parts.length === 2 && parts[1] === 'models') {
+      if (method !== 'GET') return fail(res, 405, 'method not allowed');
+      if (id === 'local') return fail(res, 400, 'the local models are listed by /api/model');
+      const r = await listModels(id);
+      return sendJson(res, 200, { provider: id, models: r.models, cached: r.cached });
+    }
+    return fail(res, 404, 'not found');
+  } catch (e) {
+    if (e instanceof KeyChangeError) return fail(res, e.status, e.message);
+    if (e instanceof ProviderError) return fail(res, e.status === 409 ? 409 : 502, scrub(e.message));
+    console.error('provider request failed:', scrub(e instanceof Error ? e.message : String(e)));
+    return fail(res, 500, 'internal error');
+  }
+}
+
+/** The settings file is read at start-up and at the start of each run when the app manages the server or WOA_CONFIG names it. */
+const settingsFileRead = (): boolean => isManaged() || !!process.env.WOA_CONFIG;
+const syncSettings = (): void => { if (settingsFileRead()) syncEnv(defaultCtx()); };
+
+/** /api/settings: GET reads, PUT writes (whitelisted keys, every value validated; refused while a run is active). Same-origin like /api/providers. */
+async function handleSettings(req: http.IncomingMessage, res: http.ServerResponse, method: string): Promise<void> {
+  if (!sameOrigin(req) || !localHost(req)) return fail(res, 403, 'cross-origin request refused');
+  const answer = (snap: ReturnType<typeof readConfigSettings>) => sendJson(res, 200, { ...snap, runActive: !!activeRun() });
+  if (method === 'GET') {
+    syncSettings();
+    return answer(readConfigSettings(defaultCtx(), settingsFileRead()));
+  }
+  if (method !== 'PUT') return fail(res, 405, 'method not allowed');
+  const body = await jsonBody(req, res, 10_000);
+  if (!body) return;
+  if (activeRun()) return fail(res, 409, 'a run is active; wait for it to finish before changing settings');
+  try {
+    const r = writeConfigSettings(body.settings, defaultCtx(), settingsFileRead());
+    return answer(r.snapshot);
+  } catch (e) {
+    if (e instanceof SettingsError) return fail(res, e.status, e.message);
+    console.error('settings request failed:', e instanceof Error ? e.message : e);
+    return fail(res, 500, 'internal error');
+  }
+}
+
+async function jsonBody(req: http.IncomingMessage, res: http.ServerResponse, limit: number): Promise<Record<string, unknown> | null> {
+  try {
+    const text = await readBody(req, limit);
+    const parsed = text.trim() ? JSON.parse(text) : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
+    return parsed as Record<string, unknown>;
+  } catch {
+    fail(res, 400, 'request body must be a JSON object');
+    return null;
+  }
+}
+
 async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // drop "api"
   const method = req.method ?? 'GET';
 
   if (parts.length === 1 && parts[0] === 'config') {
     if (method !== 'GET') return fail(res, 405, 'method not allowed');
+    const act = getActive();
+    if (act.provider !== 'local') {
+      // a cloud provider is active: nothing is asked of LM Studio
+      return sendJson(res, 200, { llmUrl: llmUrl(), model: act.model, provider: act.provider, search: searchProvider(), mockForced: process.env.WOA_MOCK === '1', llmReachable: null, parallel: parallelism() });
+    }
     const [probe, ms] = await Promise.all([probeModels(2000), getModelState()]);
     return sendJson(res, 200, {
       llmUrl: llmUrl(),
       model: ms.selected,
+      provider: 'local',
       search: searchProvider(),
       mockForced: process.env.WOA_MOCK === '1',
       llmReachable: probe.reachable,
@@ -259,6 +385,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     }
   }
 
+  if (parts[0] === 'providers') return handleProviders(req, res, parts.slice(1), method);
+  if (parts.length === 1 && parts[0] === 'settings') return handleSettings(req, res, method);
+
   if (parts[0] !== 'runs') return fail(res, 404, 'not found');
 
   if (parts.length === 1) {
@@ -296,14 +425,25 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       if (activeRun()) return fail(res, 409, 'a run is already active');
       const mock = body.mock === true || process.env.WOA_MOCK === '1';
       let model = '';
+      let provider: ProviderId = 'local';
       if (!mock) {
-        const ms = await getModelState();
-        if (!ms.selected || (ms.lmsAvailable && !ms.loaded.length)) return fail(res, 409, 'no model loaded');
-        model = ms.selected;
+        const act = getActive();
+        if (act.provider !== 'local') {
+          const c = await cloudStart(act.provider, act.model, body.cloudAck === true);
+          if (c.error) return sendJson(res, c.status, c.error);
+          provider = act.provider;
+          model = act.model as string;
+        } else {
+          const ms = await getModelState();
+          if (!ms.selected || (ms.lmsAvailable && !ms.loaded.length)) return fail(res, 409, 'no model loaded');
+          model = ms.selected;
+        }
         if (activeRun()) return fail(res, 409, 'a run is already active');
       }
+      syncSettings();
       const h = startRun({
         model,
+        provider,
         task: task.slice(0, 4000),
         maxRounds: Math.round(clampNum(body.maxRounds, preset.maxRounds, 1, 50)),
         maxMinutes: clampNum(body.maxMinutes, preset.maxMinutes, 0.01, 10080),
@@ -338,10 +478,53 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   if (parts.length === 2) {
     if (method !== 'GET') return fail(res, 405, 'method not allowed');
     // the human state is always the replay of the event log (the log is the source of truth)
-    return sendJson(res, 200, { ...run, ...humanOf(id).api(run.context ?? null) });
+    return sendJson(res, 200, { ...run, annotationCount: annotationCount(runPath(id)), ...humanOf(id).api(run.context ?? null) });
   }
 
   const sub = parts[2];
+  // the reader's own highlights and notes: allowed on any run that has a report folder, also while it is still running
+  // (they simply find their place again when the report changes)
+  if (sub === 'annotations' && parts.length === 3) {
+    const dir = runPath(id);
+    const info = { id, title: run.title ?? null, task: run.task, startedAt: run.startedAt };
+    if (method === 'GET') {
+      const { doc, damaged } = readDoc(dir);
+      return sendJson(res, 200, { ...doc, damaged });
+    }
+    if (method !== 'PUT') return fail(res, 405, 'method not allowed');
+    if (!sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
+    const body = await jsonBody(req, res, 8_000_000);
+    if (!body) return;
+    try {
+      const doc = saveDoc(dir, body, info, readReport(id));
+      return sendJson(res, 200, { ...doc, damaged: false });
+    } catch (e) {
+      if (e instanceof AnnotationError) return sendJson(res, e.status, { error: e.message, ...(e.current ? { current: e.current } : {}) });
+      console.error('saving annotations failed:', e instanceof Error ? e.message : e);
+      return fail(res, 500, 'could not save the notes');
+    }
+  }
+  if ((sub === 'my-notes.md' || sub === 'report-with-notes.md') && parts.length === 3) {
+    if (method !== 'GET') return fail(res, 405, 'method not allowed');
+    const dir = runPath(id);
+    const { doc } = readDoc(dir);
+    const report = readReport(id);
+    const info = { id, title: run.title ?? null, task: run.task, startedAt: run.startedAt };
+    let text: string;
+    try {
+      text = sub === 'my-notes.md' ? buildNotesMd(info, report, doc) : buildReportWithNotes(report, doc);
+    } catch (e) {
+      console.error('building the notes file failed:', e instanceof Error ? e.message : e);
+      return fail(res, 500, 'could not build the file');
+    }
+    if (sub === 'my-notes.md' && doc.rev > 0) {
+      try { writeFileSync(notesFile(dir), text); } catch { /* the download still works */ }
+    }
+    const headers: Record<string, string> = { 'content-type': 'text/markdown; charset=utf-8', 'cache-control': 'no-store' };
+    if (url.searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="${slugOf(run.title) || id}${sub === 'my-notes.md' ? '-my-notes' : '-with-notes'}.md"`;
+    res.writeHead(200, headers);
+    return void res.end(text);
+  }
   if (sub === 'stop' && parts.length === 3) {
     if (method !== 'POST') return fail(res, 405, 'method not allowed');
     getHandle(id)?.requestStop();
@@ -394,14 +577,25 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     const preset = b.depth !== undefined && b.depth !== null ? DEPTH_PRESETS[depth!] : { maxRounds: run.maxRounds, maxMinutes: run.maxMinutes };
     const mock = run.mock || b.mock === true || process.env.WOA_MOCK === '1';
     let model = '';
+    let provider: ProviderId = 'local';
     if (!mock) {
-      const ms = await getModelState();
-      if (!ms.selected || (ms.lmsAvailable && !ms.loaded.length)) return fail(res, 409, 'no model loaded');
-      model = ms.selected;
+      if (isCloud(run.provider)) {
+        // a continuation keeps the provider and model of the run it continues
+        const c = await cloudStart(run.provider as ProviderId, run.model, b.cloudAck === true);
+        if (c.error) return sendJson(res, c.status, c.error);
+        provider = run.provider as ProviderId;
+        model = run.model;
+      } else {
+        const ms = await getModelState();
+        if (!ms.selected || (ms.lmsAvailable && !ms.loaded.length)) return fail(res, 409, 'no model loaded');
+        model = ms.selected;
+      }
       if (activeRun()) return fail(res, 409, 'a run is already active');
     }
+    syncSettings();
     const h = startRun({
       model,
+      provider,
       task: run.task,
       maxRounds: Math.round(clampNum(b.maxRounds, preset.maxRounds, 1, 50)),
       maxMinutes: clampNum(b.maxMinutes, preset.maxMinutes, 0.01, 10080),
@@ -539,7 +733,7 @@ if (import.meta.main) {
   process.on('unhandledRejection', (e) => console.error('unhandled rejection:', e));
   process.on('uncaughtException', (e) => console.error('uncaught exception:', e));
   if (isManaged()) {
-    const file = process.env.WOA_CONFIG || fileURLToPath(new URL('../woa.config', import.meta.url));
+    const file = configPath();
     const applied = loadConfigFile(file);
     if (applied.length) console.log(`woa.config: applied ${applied.join(', ')}`);
     process.env.WOA_SEARXNG_URL ||= 'http://127.0.0.1:8899'; // the project's own container mapping

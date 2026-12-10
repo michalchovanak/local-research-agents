@@ -76,7 +76,7 @@ export function foldHuman(desk, ev) {
       const question = str(d.question, 600).trim();
       if (!id || !question || desk.questions.some((q) => q.id === id)) return desk;
       const by = str(d.by || ev.agent, 32);
-      const q = { id, by, round: Number.isInteger(d.round) ? d.round : 1, question, why: str(d.why, 600), assumption: str(d.assumption, 600), options: optionsOf(d.options), status: 'open', answer: null, at: when };
+      const q = { id, by, round: Number.isInteger(d.round) ? d.round : 1, question, why: str(d.why, 600), assumption: str(d.assumption, 600), options: optionsOf(d.options), kind: d.kind === 'lookup' ? 'lookup' : 'you', status: 'open', answer: null, at: when };
       return { ...desk, present: true, questions: desk.questions.concat(q), lastEvent: last({ by, id }) };
     }
     case 'human.waiting': {
@@ -194,7 +194,7 @@ export function deskFromRun(run) {
   desk.context = typeof run.context === 'string' ? run.context : '';
   desk.facts = (Array.isArray(run.facts) ? run.facts : []).filter((f) => f && typeof f.id === 'string').map((f) => ({ id: f.id, text: String(f.text || ''), at: 0 }));
   desk.questions = (Array.isArray(run.questions) ? run.questions : []).filter((q) => q && typeof q.id === 'string').map((q) => ({
-    id: q.id, by: String(q.by || ''), round: q.round || 1, question: String(q.question || ''), why: String(q.why || ''), assumption: String(q.assumption || ''),
+    id: q.id, by: String(q.by || ''), round: q.round || 1, question: String(q.question || ''), why: String(q.why || ''), assumption: String(q.assumption || ''), kind: q.kind === 'lookup' ? 'lookup' : 'you',
     options: optionsOf(q.options), status: ['open', 'answered', 'skipped'].includes(q.status) ? q.status : 'open', answer: q.answer == null ? null : String(q.answer), at: 0,
   }));
   desk.inputs = (Array.isArray(run.inputs) ? run.inputs : []).filter((x) => x && typeof x.id === 'string').map((x) => {

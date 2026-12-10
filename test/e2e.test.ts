@@ -196,7 +196,8 @@ test('full mock run: events, SSE, notes, report, 409, stop', async () => {
   assert.ok(events.some((e: { agent?: string; type: string }) => e.agent === 'reader' && e.type === 'agent.status'));
   assert.ok(events.some((e: { agent?: string; type: string; data: { to?: string } }) => e.agent === 'reader' && e.type === 'agent.moved' && e.data.to === 'desk:editor'));
   // sections: each round has a Recommendation and the "could not find out" section; rounds 2+ reuse unchanged sections without an LLM call
-  const sections = events.filter((e: { type: string }) => e.type === 'report.section');
+  // (the moderator's rewrites of a section carry `moderator: true` and come after the Recommendation; the original sequence is checked without them)
+  const sections = events.filter((e: { type: string; data: { moderator?: boolean } }) => e.type === 'report.section' && !e.data.moderator);
   for (const r of [1, 2, 3]) {
     const mine = sections.filter((e: { data: { round: number } }) => e.data.round === r);
     assert.ok(mine.some((e: { data: { heading: string } }) => e.data.heading === 'Recommendation'));

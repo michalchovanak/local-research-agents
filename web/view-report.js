@@ -1,7 +1,8 @@
 // REPORT READER: one comfortable column, a sticky table of contents, citations that open a note panel.
-import { h, btn, link, icon, api, store, announce, headline, stateBox, runTitle, runDuration, fmtDate, fmtDuration, fmtNum, depthParts, runStatusTag, go, scroller, refreshRuns } from './core.js';
+import { h, btn, link, icon, api, store, announce, headline, stateBox, runTitle, runDuration, fmtDate, fmtDuration, fmtNum, depthParts, runStatusTag, go, scroller, refreshRuns, isCloud, providerLabel, usageText } from './core.js';
 import { buildReportDoc } from './reportdoc.js';
-import { openNote } from './notepanel.js';
+import { openNote as openSourceNote } from './notepanel.js';
+import { attach as attachNotes, closeNotesPanel } from './annotate.js';
 import * as human from './human.js';
 import { reportOpts, continueBar } from './human-ui.js';
 
@@ -9,8 +10,17 @@ let root = null;
 let cur = null; // { id, md, run, toc, loaded }
 let spy = null;
 let tocMq = null;
+let notes = null; // the reader's own highlights and notes (annotate.js)
+
+/** The source-note panel is modal and wins over My notes: opening a citation closes the My notes list first. */
+function openNote(runId, noteId, trigger) {
+  closeNotesPanel();
+  openSourceNote(runId, noteId, trigger);
+}
 
 export function initReport(el) { root = el; }
+
+function detachNotes() { if (notes) { notes.destroy(); notes = null; } }
 
 /** Title of the report that is on screen, for document.title. */
 export const reportTitle = () => (cur && cur.title) || '';
@@ -26,6 +36,7 @@ export async function showReport(id, sectionSlug) {
     return;
   }
   cur = { id, loaded: false };
+  detachNotes();
   root.replaceChildren(shell(h('p', 'muted', 'Loading…')));
   await load(id, sectionSlug);
 }
@@ -72,6 +83,7 @@ async function load(id, sectionSlug) {
 }
 
 function render(sectionSlug) {
+  detachNotes();
   const { id, run, md } = cur;
   if (!md.trim()) {
     root.replaceChildren(shell(
@@ -106,11 +118,13 @@ function render(sectionSlug) {
     run.round ? `${run.round}${run.maxRounds ? '/' + run.maxRounds : ''} rounds` : d.main,
     typeof run.noteCount === 'number' ? fmtNum(run.noteCount) + ' notes' : '',
     run.lastScore != null ? `Score ${run.lastScore}/10` : '',
-    run.model || '',
+    isCloud(run.provider) ? providerLabel(run.provider) + (run.model ? ' · ' + run.model : '') : run.model || '',
   ].filter((x) => x && x !== '–');
   const meta = h('div', 'meta-line');
   meta.append(runStatusTag(run), h('p', '', bits.join(' · ')));
   head.append(meta);
+  const ut = usageText(run.usage);
+  if (ut) head.append(h('p', 'usage-line', 'Tokens: ' + ut));
 
   if (run.task && run.task.trim() && run.task.trim() !== title.trim()) {
     const t = h('p', 'task-line');
@@ -173,7 +187,9 @@ function render(sectionSlug) {
 
   body.append(article, toc);
   const cbar = continueBar(id, { onContinued: (nid) => { refreshRuns(); if (nid) go('#/live/' + encodeURIComponent(nid)); else announce('The research continues with your comments.'); } });
-  root.replaceChildren(shell(head, cbar, bar, body));
+  const reader = shell(head, cbar, bar, body);
+  root.replaceChildren(reader);
+  notes = attachNotes({ runId: id, article, reader, actions });
   if (sectionSlug) scrollToSection(sectionSlug);
   else { scroller().scrollTo(0, 0); if (document.documentElement.dataset.navigated === '1') h1.focus({ preventScroll: true }); }
   startSpy();
@@ -268,4 +284,4 @@ function startSpy() {
 }
 
 /** Called by the router when the run behind the open report was deleted elsewhere. */
-export function forgetReport() { cur = null; hideReport(); }
+export function forgetReport() { cur = null; hideReport(); detachNotes(); }

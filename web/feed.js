@@ -23,7 +23,7 @@ export const PHASES = [
 /** Round 1 of a run that gave the person a moment at the start has one more phase in front. */
 export const PHASES_INTAKE = [{ id: 'ask', label: 'Questions for you' }, ...PHASES];
 
-const KIND_PHASE = { plan: 'plan', research: 'research', lead: 'research', summary: 'research', review: 'review', outline: 'write', section: 'write', draft: 'write', readthrough: 'read', revise: 'read', verdict: 'verdict' };
+const KIND_PHASE = { plan: 'plan', research: 'research', lead: 'research', summary: 'research', review: 'review', outline: 'write', section: 'write', draft: 'write', unused: 'write', readthrough: 'read', revise: 'read', verdict: 'verdict' };
 const ROLE_PHASE = { scout: 'research', skeptic: 'review', editor: 'write', reader: 'read', judge: 'verdict' };
 
 const NB = '\u00a0';
@@ -99,7 +99,8 @@ export function newLog() {
   // sections: section steps that are being written right now (several at once when the editor writes sections concurrently)
   // human: the person's own steps (human-state.js); questions/inputs index them so a later event can update the step it belongs to;
   // wait is the open "Questions for you" step; intake is true once the run gave the person a moment at the start
-  return { v: 0, rounds: [], open: {}, sections: [], parallel: 0, lastTs: 0, finished: null, questions: {}, inputs: {}, wait: null, intake: false };
+  // chasing: scouts that are researching their follow-up questions right now; dedup: the last repeated-sentence result, shown on the next saved draft
+  return { v: 0, rounds: [], open: {}, sections: [], parallel: 0, lastTs: 0, finished: null, questions: {}, inputs: {}, wait: null, intake: false, chasing: {}, dedup: null };
 }
 
 function getRound(log, n, ts) {
@@ -167,8 +168,13 @@ function instant(log, ev, ts, kind, who, round, props) {
 const PLAN_RE = /splitting the task|planning the next|^planning the questions/i;
 const SCOUT_STEPS = new Set(['research', 'lead']);
 
-function pickQuestion(round, lens) {
+function pickQuestion(round, lens, who, chasing) {
   const qs = round.questions;
+  if (chasing) {
+    // a scout that is chasing follow-ups takes its own follow-up questions, in the order they were asked
+    const k = qs.findIndex((q, j) => q.followup && q.agent === who && !round.claimed[j]);
+    if (k >= 0) { round.claimed[k] = true; return qs[k]; }
+  }
   let i = qs.findIndex((q, k) => !round.claimed[k] && q.lens && q.lens === lens);
   if (i < 0) i = qs.findIndex((q, k) => q.lens === lens && lens);
   if (i < 0) return null;
@@ -239,8 +245,8 @@ export function foldEvent(log, ev, ctx) {
         let m;
         if ((m = /^planning searches for an? (\S+) question/i.exec(text))) {
           const r = getRound(log, round, ts);
-          const q = pickQuestion(r, m[1]);
-          const st = openStep(log, ev, ts, 'research', who, round, { lens: m[1], question: q ? q.text : '', queries: [], pages: [], noteIds: [], replaced: 0, notes: [] });
+          const q = pickQuestion(r, m[1], who, !!log.chasing[who]);
+          const st = openStep(log, ev, ts, 'research', who, round, { lens: m[1], question: q ? q.text : '', queries: [], pages: [], noteIds: [], replaced: 0, notes: [], followup: !!(q && q.followup), fromNoteId: q && q.followup ? q.fromNoteId : null });
           touch(st);
         } else if ((m = /^following (?:up )?a lead:\s*(.+)/i.exec(text))) {
           const st = openStep(log, ev, ts, 'lead', who, round, { lens: null, name: m[1].trim(), queries: [], pages: [], noteIds: [], replaced: 0, notes: [] });
@@ -300,10 +306,40 @@ export function foldEvent(log, ev, ctx) {
       const r = getRound(log, n, ts);
       r.questions = qs;
       r.claimed = [];
+      log.chasing = {};
       if (!plan) plan = lastWhere(r.steps, (s) => s.kind === 'plan') || instant(log, ev, ts, 'plan', 'editor', n, { questions: [] });
       plan.questions = qs;
       plan.last = ts;
       if (plan.open) closeStep(log, plan, ts); else plan.rev++;
+      changed = true;
+      break;
+    }
+
+    case 'followup.asked': {
+      const text = str(d.question, 300).trim();
+      if (!who || !text) break;
+      const r = getRound(log, round, ts);
+      const q = { text, lens: typeof d.lens === 'string' ? d.lens : null, followup: true, agent: who, fromNoteId: str(d.fromNoteId, 32) || null };
+      r.questions.push(q);
+      const plan = lastWhere(r.steps, (x) => x.kind === 'plan');
+      if (plan) { plan.questions = r.questions; plan.rev++; }
+      log.chasing[who] = true;
+      changed = true;
+      break;
+    }
+
+    case 'notes.unused': {
+      const picked = (Array.isArray(d.picked) ? d.picked : [])
+        .filter((x) => x && typeof x === 'object' && typeof x.noteId === 'string')
+        .slice(0, 5)
+        .map((x) => ({ noteId: str(x.noteId, 32), section: str(x.section, 120), isNew: x.isNew === true, kind: str(x.kind, 20), reason: str(x.reason, 240), placed: x.placed === true }));
+      const st = instant(log, ev, ts, 'unused', who || 'skeptic', round, { uncited: Number.isFinite(d.uncited) ? d.uncited : 0, picked, placed: Number.isFinite(d.placed) ? d.placed : 0, failed: d.failed === true });
+      touch(st);
+      break;
+    }
+
+    case 'report.deduped': {
+      log.dedup = { removed: Number.isFinite(d.removed) ? d.removed : 0, sections: (Array.isArray(d.sections) ? d.sections : []).filter((x) => x && typeof x.heading === 'string').slice(0, 10).map((x) => ({ heading: str(x.heading, 120), removed: Number.isFinite(x.removed) ? x.removed : 0 })) };
       changed = true;
       break;
     }
@@ -413,7 +449,8 @@ export function foldEvent(log, ev, ctx) {
 
     case 'report.updated': {
       closeAll(log, null, ts);
-      const st = instant(log, ev, ts, 'draft', 'editor', round, { version: Number.isInteger(d.version) ? d.version : null, chars: Number.isFinite(d.chars) ? d.chars : null });
+      const st = instant(log, ev, ts, 'draft', 'editor', round, { version: Number.isInteger(d.version) ? d.version : null, chars: Number.isFinite(d.chars) ? d.chars : null, dedup: log.dedup });
+      log.dedup = null;
       touch(st);
       break;
     }
@@ -455,7 +492,7 @@ export function foldEvent(log, ev, ctx) {
         if (cur && SCOUT_STEPS.has(cur.kind) && m) { cur.picked = Number(m[1]); cur.candidates = Number(m[2]); touch(cur); }
         break;
       }
-      if (role === 'editor' && /^(questions for round \d+|report version \d+)/i.test(text)) break;
+      if (role === 'editor' && /^(questions for round \d+|report version \d+|removed \d+ repeated|added notes from the drawer)/i.test(text)) break;
       if (role === 'editor' && /^revised \d+ section/i.test(text)) {
         if (cur && cur.kind === 'revise') {
           const m = /:\s*(.+?)\.?$/.exec(text);
@@ -613,6 +650,7 @@ export function statusActivity(role, text) {
     if ((m = /^no note from (.+)/i.exec(t))) return { phase: 'reading', label: 'Skipped a page', detail: m[1] };
     if ((m = /^reading (\S+)/i.exec(t))) return { phase: 'reading', label: 'Reading a page', detail: hostOf('https://' + m[1]) || m[1] };
     if ((m = /^following (?:up )?a lead:\s*(.+)/i.exec(t))) return { phase: 'searching', label: 'Following up a lead', detail: m[1] };
+    if (/^looking for follow-up questions/i.test(t)) return { phase: 'searching', label: 'Looking for follow-up questions', detail: '' };
     if (/^(summing up|telling the team)/i.test(t)) return { phase: 'writing', label: 'Summing up what was found', detail: '' };
     if ((m = /^searching:\s*(.+)/i.exec(t))) return { phase: 'searching', label: 'Searching the web', detail: m[1] };
     if (/^saving a note|^asking for a more specific/i.test(t)) return { phase: 'reading', label: cap(t), detail: '' };
@@ -621,6 +659,7 @@ export function statusActivity(role, text) {
   if (role === 'skeptic') {
     if ((m = /^reviewing (\d+)/i.exec(t))) return { phase: 'reviewing', label: 'Reviewing notes', detail: plural(Number(m[1]), 'note') };
     if (/nothing new/i.test(t)) return { phase: 'reviewing', label: 'Nothing new to review', detail: '' };
+    if (/^checking the drawer/i.test(t)) return { phase: 'reviewing', label: 'Looking for notes the report left out', detail: '' };
     return { phase: 'reviewing', label: cap(t), detail: '' };
   }
   if (role === 'editor') {
@@ -630,6 +669,7 @@ export function statusActivity(role, text) {
     if (/^outlining/i.test(t)) return { phase: 'writing', label: 'Outlining the report', detail: '' };
     if ((m = /^revising:\s*(.+)/i.exec(t))) return { phase: 'writing', label: 'Revising a section', detail: m[1] };
     if (/^revising/i.test(t)) return { phase: 'writing', label: 'Revising for clarity', detail: '' };
+    if (/^adding notes from the drawer/i.test(t)) return { phase: 'writing', label: 'Adding notes from the drawer', detail: '' };
     return { phase: 'writing', label: cap(t), detail: '' };
   }
   if (role === 'reader') {
@@ -868,7 +908,9 @@ export function describe(st, o) {
       const c = researchCounts(st);
       const subject = st.kind === 'lead' ? st.name : st.question || (st.lens ? `a ${lensLabel(st.lens).toLowerCase()} question` : 'the web');
       if (st.kind === 'lead') title = (open ? 'Following up a lead: ' : 'Followed a lead: ') + subject;
+      else if (st.followup) title = (open ? 'Following up: ' : 'Followed up: ') + (st.question || subject);
       else title = st.question ? (open ? 'Researching: ' : 'Researched: ') + subject : (open ? 'Researching ' : 'Researched ') + subject;
+      if (st.followup) chip(st.fromNoteId ? 'follow-up on ' + st.fromNoteId : 'follow-up', 'blue');
       if (st.lens) chip(lensLabel(st.lens));
       if (c.searches) chip(plural(c.searches, 'search', 'searches'));
       if (c.read) chip(plural(c.read, 'page') + ' read');
@@ -908,6 +950,13 @@ export function describe(st, o) {
     case 'draft':
       title = st.version ? `Saved report version ${st.version}` : 'Saved the report';
       if (st.chars != null) chip(fmtChars(st.chars) + NB + 'characters');
+      if (st.dedup && st.dedup.removed) chip(plural(st.dedup.removed, 'repeated sentence') + ' removed', 'blue');
+      break;
+    case 'unused':
+      if (st.failed) { title = 'Could not go through the drawer'; break; }
+      title = st.picked.length ? `Went through the drawer: ${plural(st.picked.length, 'unused note')} picked` : 'Went through the drawer: nothing worth adding';
+      chip(plural(st.uncited, 'note') + ' not used');
+      if (st.picked.length) chip(`${st.placed}${NB}now in the report`, st.placed === st.picked.length ? 'green' : 'orange');
       break;
     case 'revise': {
       const n = st.headings.length;
@@ -1010,6 +1059,8 @@ export function isExpandable(st) {
     case 'revise': return st.headings.length > 0;
     case 'readthrough': return st.terms.length > 0 || st.unclear.length > 0;
     case 'verdict': return st.missing.length > 0;
+    case 'unused': return st.picked.length > 0;
+    case 'draft': return !!(st.dedup && st.dedup.sections.length);
     default: return false;
   }
 }

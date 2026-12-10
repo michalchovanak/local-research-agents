@@ -51,6 +51,14 @@ export function getActivity(state, a, override) {
     detail = typeof raw.detail === 'string' ? raw.detail : '';
     since = parseSince(raw.since);
     totals = { ...ZERO, ...(raw.totals && typeof raw.totals === 'object' ? raw.totals : {}) };
+    // "Done for this round" only when it is true: before the first round nobody is done (the scouts
+    // wait for the questions), and the skeptic is not done while no note of this round has a verdict yet
+    if (state.status === 'running' && /^done for this round$/i.test(label)) {
+      const roundNotes = (state.noteOrder || []).map((id) => state.notes[id]).filter((n) => n && n.round === state.round);
+      if (!state.round) { phase = 'waiting'; label = a.role === 'scout' ? 'Waiting for questions' : 'Getting ready'; detail = ''; }
+      else if (a.role === 'skeptic' && !roundNotes.some((n) => n.verdict)) { phase = 'waiting'; label = 'Up next: review notes'; detail = ''; }
+      else if (a.role === 'scout' && !roundNotes.some((n) => n.by === a.id || n.verdict)) { phase = 'waiting'; label = 'Waiting for questions'; detail = ''; }
+    }
   } else {
     derived = true;
     phase = derivePhase(state, a);

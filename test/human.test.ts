@@ -737,3 +737,16 @@ test('continue: a new run takes over the drawer, facts, questions and unresolved
   assert.equal(run.inputs.length, old.inputs.length + 1);
   assert.ok(run.inputs.every((i: { status: string }) => i.status === 'resolved'));
 });
+
+test('validateAsked: a public fact is never asked at intake, and later it is marked as a lookup that admits the search failed', () => {
+  const st = new human.HumanState();
+  const price = { question: 'What are the exact monthly subscription costs for Relume and BYQ Supply for a team of 16?', why: '', assumption: 'We assume list prices.' };
+  assert.equal(human.looksPublic(price.question), true);
+  assert.equal(human.looksPublic('What is your monthly budget for these tools?'), false);
+  assert.equal(human.validateAsked([price], st, 'T', 3, 'intake').length, 0, 'not asked before anyone searched');
+  const later = human.validateAsked([price, { question: 'Which tools does your team use today?', why: 'Fit.', assumption: 'None.' }], st, 'T', 3, 'round');
+  assert.deepEqual(later.map((q) => q.kind), ['lookup', 'you']);
+  assert.equal(later[0].why, human.LOOKUP_WHY);
+  const told = human.validateAsked([{ kind: 'lookup', question: 'Which vendor leads the segment in Europe?', why: 'We searched for this and could not find it.', assumption: 'Unknown.' }], st, 'T', 3, 'intake');
+  assert.equal(told.length, 0, 'the model\'s own label counts too');
+});

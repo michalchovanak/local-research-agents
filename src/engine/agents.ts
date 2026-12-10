@@ -23,7 +23,9 @@ import {
   readerSystem,
   judgeSystem,
   noteSystem,
+  scoutFollowupSystem,
   scoutSystem,
+  skepticDrawerSystem,
   skepticSystem,
   todayInfo,
   wrapUntrusted,
@@ -49,8 +51,10 @@ import {
   validatePicks,
   validateQueries,
 } from './harvest.ts';
+import { validateFollowups } from './followups.ts';
+import { validateModeration } from './moderator.ts';
 import { SOURCE_TYPES } from './types.ts';
-import type { AskInput, Ctx, JudgeResult, Note, Provider, Question, RawOutline, ReaderResult, Review, SourceType, TriageItem } from './types.ts';
+import type { AskInput, Ctx, JudgeResult, Note, Provider, Question, RawModeration, RawOutline, ReaderResult, Review, SourceType, TriageItem } from './types.ts';
 import { TRIAGE_ACTIONS } from './human.ts';
 import type { RawAsked, RawTriage } from './human.ts';
 
@@ -87,7 +91,7 @@ async function askJson<T>(
   let msgs = messages;
   for (let attempt = 0; attempt < 2; attempt++) {
     ctx.checkpoint();
-    const r = await chat({ model, messages: msgs, temperature: 0.2, onUsage: (u) => ctx.usage(agent, u), signal: ctx.signal });
+    const r = await chat({ model, messages: msgs, temperature: 0.2, onUsage: (u) => ctx.usage(agent, u), signal: ctx.signal, provider: ctx.provider });
     for (const cand of extractJsonAll(r.content)) {
       const v = validate(cand);
       if (v) return v;
@@ -302,6 +306,15 @@ export function createLlmProvider(model: string): Provider {
     lens: string | null;
   }
 
+  /** pages fetched per registrable domain, per scout and round (a follow-up run of a scout continues the count of its first run) */
+  const domainCounts = new Map<string, Map<string, number>>();
+  const domainsOf = (ctx: Ctx, agent: string) => {
+    const key = `${ctx.round}:${agent}`;
+    let m = domainCounts.get(key);
+    if (!m) domainCounts.set(key, (m = new Map()));
+    return m;
+  };
+
   /** follow-up names found while reading pages, by note id (kept for the whole run) */
   const leadsByNote = new Map<string, Lead[]>();
   /** lower-case names of leads already followed up in this run */
@@ -352,6 +365,7 @@ export function createLlmProvider(model: string): Provider {
 
   function resolveLens(st: ScoutState, q: Question, lens: string | null): string {
     if (st.lead?.lens) return st.lead.lens; // notes of a lead follow-up keep the lens of the note that produced the lead
+    if (q.followupOf && q.lens) return q.lens; // a follow-up question inherits the lens of the note that raised it
     return lens ?? q.lens; // the reader picks the lens that fits the note; the question's lens is the fallback
   }
 
@@ -440,6 +454,7 @@ export function createLlmProvider(model: string): Provider {
       vendorClaim: res.vendorClaim,
       ...(quoteOk && res.quote ? { quote: res.quote } : {}),
       quoteVerified: quoteOk,
+      ...(q.followupOf ? { followupOf: q.followupOf } : {}),
     });
     if (res.leads.length) leadsByNote.set(note.noteId, res.leads);
     ctx.move(agent, 'internet');
@@ -608,7 +623,7 @@ export function createLlmProvider(model: string): Provider {
 
   async function editorCall(ctx: Ctx, system: string, user: string): Promise<string> {
     ctx.checkpoint();
-    const r = await chat({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3, onUsage: (u) => ctx.usage('editor', u), signal: ctx.signal });
+    const r = await chat({ model, messages: [{ role: 'system', content: system }, { role: 'user', content: user }], temperature: 0.3, onUsage: (u) => ctx.usage('editor', u), signal: ctx.signal, provider: ctx.provider });
     return r.content;
   }
 
@@ -641,6 +656,7 @@ export function createLlmProvider(model: string): Provider {
             `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}Today is ${t.iso}.\n\nThe judge says this is still missing (some items may be unanswerable; drop those):\n${input.missing.length ? input.missing.map((m) => `- ${m}`).join('\n') : '(nothing listed)'}\n\n` +
             `Coverage (kept notes per lens):\n${coverageTable(input.coverage)}\n\n` +
             `Leads (names worth following up):\n${leads.length ? leads.map((l) => `- ${l}`).join('\n') : '(none)'}\n\n` +
+            (input.threads?.length ? `Open threads (notes the report left out; each may be worth a question):\n${wrapUntrusted(input.threads.map((t) => `- ${t}`).join('\n'), 3000)}\n\n` : '') +
             `Last round's questions:\n${input.previous.map((q) => `- [${q.lens}] ${q.text}`).join('\n')}\n\n` +
             (input.uncovered?.length
               ? `Lenses with no kept note at all. Ask each at least once, with a different angle than the earlier question shown (try named reports, named analysts, or a different source type):\n${input.uncovered.map((l) => `- ${l}; earlier question: ${input.previous.find((q) => q.lens === l)?.text ?? '(none)'}`).join('\n')}\n\n`
@@ -652,8 +668,8 @@ export function createLlmProvider(model: string): Provider {
       return askJson(ctx, 'editor', model, messages, validateQuestions, () => []);
     },
 
-    async scout(ctx, agent, questions) {
-      const st: ScoutState = { agent, questions, domains: new Map(), query: '' };
+    async scout(ctx, agent, questions, opts) {
+      const st: ScoutState = { agent, questions, domains: domainsOf(ctx, agent), query: '' };
       const cfg = harvestConfig();
       let noNote = 0;
       let failed = 0;
@@ -662,6 +678,11 @@ export function createLlmProvider(model: string): Provider {
         const r = await harvestQuestion(ctx, st, q);
         noNote += r.noNote;
         failed += r.failed;
+      }
+      if (opts?.followup) {
+        // the follow-up questions: no lead hops and no model summary (one level deep; the sentence is built from the notes)
+        const got = mineThisRound(ctx, agent).filter((n) => n.followupOf);
+        return (got.length ? `saved ${got.map((n) => `${n.noteId} (from ${n.followupOf})`).join(', ')}` : 'no usable note') + ` for ${questions.length} question(s); ${noNote} page(s) gave no note, ${failed} fetch(es) failed.`;
       }
       const followed = cfg.leads > 0 ? await followUps(ctx, st, cfg.leads) : [];
       const mine = mineThisRound(ctx, agent);
@@ -685,6 +706,7 @@ export function createLlmProvider(model: string): Provider {
             temperature: 0.4,
             onUsage: (u) => ctx.usage(agent, u),
             signal: ctx.signal,
+            provider: ctx.provider,
           });
           final = stripFences(r.content);
         } catch (e) {
@@ -698,6 +720,40 @@ export function createLlmProvider(model: string): Provider {
       final += ` (${stats})`;
       for (const f of followed) final += ` Lead "${f.lead.name}": ${f.saved.length ? 'saved ' + f.saved.join(', ') : 'no note saved'}.`;
       return final.slice(0, 800);
+    },
+
+    async followups(ctx, agent, input) {
+      const listing = input.notes.map((n) => `- ${n.noteId} [${n.lens ?? '?'}] ${n.title}: ${n.body.replace(/\s+/g, ' ').slice(0, 320)}${n.quote ? ` Quote: "${n.quote}"` : ''}`).join('\n');
+      const asked = input.asked.slice(-40);
+      const messages: ChatMessage[] = [
+        { role: 'system', content: scoutFollowupSystem() },
+        {
+          role: 'user',
+          content:
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}Questions already asked (never repeat or rephrase them):\n${asked.length ? asked.map((q) => `- ${q}`).join('\n') : '(none)'}\n\n` +
+            `Notes you saved this round:\n${wrapUntrusted(listing, 9000)}\n\n` +
+            `Reply with JSON only: [{"fromNote": "n001", "question": "..."}] (at most 2) or [].`,
+        },
+      ];
+      return askJson(ctx, agent, model, messages, validateFollowups, () => []);
+    },
+
+    async moderate(ctx, input) {
+      const notes = input.notes
+        .map((n) => `[${n.noteId}] ${n.title} (lens: ${n.lens ?? 'none'}; ${n.verdict ?? 'unreviewed'}${n.weakReasons?.length ? '; ' + n.weakReasons.join(', ') : ''}; published: ${n.published ?? 'undated'})\n${n.body.replace(/\s+/g, ' ').slice(0, 520)}${n.quote ? `\nquote: "${n.quote}"` : ''}`)
+        .join('\n\n');
+      const sections = input.sections.map((s) => `## ${s.heading}\n${s.opening}`).join('\n\n');
+      const messages: ChatMessage[] = [
+        { role: 'system', content: skepticDrawerSystem() },
+        {
+          role: 'user',
+          content:
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}What the report says (section headings, each with its first words):\n${wrapUntrusted(sections, 4000)}\n\n` +
+            `Usable notes the report does not cite:\n${wrapUntrusted(notes, 12000)}\n\n` +
+            `Pick at most ${input.max}. Reply with JSON only: {"picks": [{"noteId": "n001", "kind": "fact|contradiction|consequence", "section": "<existing heading>|new", "heading": "<only for a new section>", "reason": "..."}], "later": [{"noteId": "n002", "reason": "..."}]}`,
+        },
+      ];
+      return askJson<RawModeration | null>(ctx, 'skeptic', model, messages, validateModeration, () => null);
     },
 
     async review(ctx, notes) {
@@ -767,6 +823,10 @@ export function createLlmProvider(model: string): Provider {
         ctx,
         editorSectionSystem(new Date(), input.heading, !!block),
         `Task: ${ctx.task}\n\n${block}${instructionBlock(view?.instructionsFor(input.heading) ?? [])}Today is ${todayInfo().iso}. Items dated after today are planned, not past.\n\nSection heading: ${input.heading}\n\nNotes for this section (use only these):\n${wrapUntrusted(listing, 26000)}\n\n` +
+          (input.hints?.length
+            ? `Notes the moderator added to this section after the first draft (each one MUST be cited with its id):\n${input.hints.map((x) => `- ${x.noteId} (${x.kind}): ${x.reason}`).join('\n')}\n` +
+              `When such a note contradicts another note or the report, state the disagreement between the sources plainly, naming both and citing both; never pick a winner silently and never blend them. A new fact gets its own sentence; a consequence is stated as the note's source says it.\n\n`
+            : '') +
           (input.missing || input.uncovered
             ? `Open questions from the judge:\n${(input.missing ?? []).map((m) => `- ${m}`).join('\n') || '(none)'}\nTopics with no usable note: ${(input.uncovered ?? []).join(', ') || '(none)'}\n\n` +
               (input.assumptions?.length ? `Assumptions the team worked with because the requester did not answer (name them plainly):\n${input.assumptions.map((a) => `- ${a}`).join('\n')}\n\n` : '')
@@ -814,11 +874,11 @@ export function createLlmProvider(model: string): Provider {
         `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.()) || 'Nothing is known about the requester yet.\n\n'}` +
         `Questions already asked (never repeat or rephrase them, whether answered, skipped or open):\n${asked}\n\n` +
         (input.phase === 'intake'
-          ? `The research has not started. Ask only what you would need to know to choose the right recommendation for THIS requester.\n\n`
+          ? `The research has not started. Ask only what you would need to know to choose the right recommendation for THIS requester, and only things the requester alone knows: nobody has searched yet, so no question about prices, products or other public facts.\n\n`
           : `The research is under way. ${input.missing?.length ? `The judge still misses:\n${input.missing.slice(0, 5).map((m) => `- ${m}`).join('\n')}\n` : ''}${input.score !== undefined ? `Score so far: ${input.score}/10.\n` : ''}\n`) +
-        `You may ask at most ${input.room} question(s). Reply with JSON only: [{"question": "...", "why": "...", "assumption": "...", "options": ["..."]}] or [].`;
+        `You may ask at most ${input.room} question(s). Reply with JSON only: [{"kind": "you", "question": "...", "why": "...", "assumption": "...", "options": ["..."]}] or [].`;
       try {
-        const r = await chat({ model, messages: [{ role: 'system', content: agent === 'judge' ? judgeAskSystem() : editorAskSystem() }, { role: 'user', content: user }], temperature: 0.3, onUsage: (u) => ctx.usage(agent, u), signal: ctx.signal });
+        const r = await chat({ model, messages: [{ role: 'system', content: agent === 'judge' ? judgeAskSystem() : editorAskSystem() }, { role: 'user', content: user }], temperature: 0.3, onUsage: (u) => ctx.usage(agent, u), signal: ctx.signal, provider: ctx.provider });
         for (const cand of extractJsonAll(r.content)) {
           const v = validateAskedList(cand);
           if (v) return v;

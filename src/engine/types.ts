@@ -34,6 +34,9 @@ export type EventType =
   | 'report.section'
   | 'report.section.done'
   | 'report.reviewed'
+  | 'report.deduped'
+  | 'followup.asked'
+  | 'notes.unused'
   | 'judge.verdict'
   | 'human.context'
   | 'human.carried'
@@ -69,6 +72,10 @@ export interface Run {
   maxMinutes: number;
   mock: boolean;
   model: string;
+  /** who answered the model calls: 'local' (LM Studio), a cloud provider id, or 'mock' (additive; absent in older runs = local) */
+  provider?: string;
+  /** tokens summed over every model call of the run (additive; absent in older runs) */
+  usage?: RunUsage;
   round: number;
   lastScore: number | null;
   eventCount: number;
@@ -88,6 +95,14 @@ export interface Run {
   intakeWaitSec?: number;
   /** the run this one continues (additive) */
   continuedFrom?: string;
+  /** the reader's own highlights and notes on the report; added to the library list and the run view, never saved in run.json (additive) */
+  annotationCount?: number;
+}
+
+export interface RunUsage {
+  inputTokens: number;
+  outputTokens: number;
+  calls: number;
 }
 
 export type DepthPreset = 'quick' | 'standard' | 'overnight';
@@ -104,6 +119,8 @@ export const SOURCE_TYPES: SourceType[] = ['primary', 'publication', 'aggregator
 export interface Question {
   text: string;
   lens: string;
+  /** set on a follow-up question: the id of the note (saved by the same scout this round) that led to it */
+  followupOf?: string;
 }
 
 export interface Note {
@@ -123,6 +140,8 @@ export interface Note {
   quote?: string;
   /** false when the page reader's quote was not found in the fetched page text (and was dropped); absent in old notes */
   quoteVerified?: boolean;
+  /** set on a note that was saved while researching a follow-up question: the id of the note that led to the question (additive) */
+  followupOf?: string;
   verdict: Verdict | null;
   /** true after the requester tagged the note "weak-source": its verdict is at most `weak` */
   flagged?: boolean;
@@ -154,6 +173,7 @@ export interface NoteInput {
   vendorClaim?: boolean;
   quote?: string;
   quoteVerified?: boolean;
+  followupOf?: string;
 }
 
 /** What the skeptic LLM answers per note; the engine derives the verdict (see verdict.ts). */
@@ -179,7 +199,7 @@ export interface Ctx {
   toolResult(agent: string, tool: string, ok: boolean, summary: string): void;
   saveNote(agent: string, n: NoteInput): Note;
   /** emits `report.section` (the editor starts a section; `cached` = the text is reused without an LLM call) */
-  sectionEvent(info: { heading: string; noteIds: string[]; cached: boolean }): void;
+  sectionEvent(info: { heading: string; noteIds: string[]; cached: boolean; moderator?: boolean }): void;
   /** emits `report.section.done` when a section that was announced with `cached: false` is finished (`ok: false` = it became the placeholder) */
   sectionDone?(info: { heading: string; ok: boolean }): void;
   /** all notes of the run (with bodies) */
@@ -189,10 +209,16 @@ export interface Ctx {
   usage(agent: string, u: { model: string; promptTokens?: number; completionTokens?: number; ms: number; concurrent?: number }): void;
   /** aborts in-flight LLM requests when the run is stopped, runs out of time, or a sibling lane failed (reason: a RunAbort) */
   readonly signal?: AbortSignal;
+  /** the provider every model call of this run goes to ('local' when absent) */
+  readonly provider?: string;
   /** what the requester told us: facts, open assumptions, writing instructions (absent in read-only contexts) */
   human?(): HumanView;
   /** a lane of concurrent work failed: tell the other lanes to stop at once (the pool rethrows the first error) */
   cancelLanes?(e: unknown): void;
+  /** the share of the run's time budget that is still left, 1 = all of it, 0 = none (absent in read-only contexts: treat as 1) */
+  timeLeft?(): number;
+  /** emits `followup.asked` (a scout chases a question that one of its own notes raised) */
+  followupAsked?(agent: string, info: { question: string; lens: string; fromNoteId: string }): void;
 }
 
 export interface NextInput {
@@ -204,6 +230,8 @@ export interface NextInput {
   previous: Question[];
   /** lenses with no kept note at all; each needs a question phrased differently from the one asked before */
   uncovered?: string[];
+  /** open threads from the moderator: notes the report did not use or place, one plain line each (may be absent) */
+  threads?: string[];
 }
 
 export interface GlossaryTerm {
@@ -238,6 +266,40 @@ export interface SectionInput {
   missing?: string[];
   uncovered?: string[];
   assumptions?: string[];
+  /** notes the moderator added to this section after the first draft; every one must be cited (see moderator.ts) */
+  hints?: SectionHint[];
+}
+
+export interface SectionHint {
+  noteId: string;
+  kind: 'fact' | 'contradiction' | 'consequence';
+  /** the moderator's one-line reason */
+  reason: string;
+}
+
+/** A follow-up question as the model proposes it (the engine validates it, see followups.ts). */
+export interface RawFollowup {
+  question: string;
+  fromNoteId: string;
+}
+
+export interface FollowupInput {
+  /** the notes this scout saved in this round */
+  notes: Note[];
+  /** every question asked so far in the run (rounds and follow-ups), for the model's information; the engine checks duplicates itself */
+  asked: string[];
+}
+
+/** What the moderator (the skeptic) is given: the report's sections and the usable notes it does not cite. */
+export interface ModerateInput {
+  sections: { heading: string; opening: string }[];
+  notes: Note[];
+  max: number;
+}
+
+export interface RawModeration {
+  picks: { noteId: string; section: string; heading?: string; kind?: string; reason: string }[];
+  later: { noteId: string; reason: string }[];
 }
 
 export interface JudgeResult {
@@ -256,8 +318,15 @@ export interface Provider {
   plan(ctx: Ctx): Promise<Question[]>;
   /** later rounds: the editor writes the next questions (the engine validates afterwards) */
   next(ctx: Ctx, input: NextInput): Promise<Question[]>;
-  /** runs the scout's tool loop; returns a short findings summary */
-  scout(ctx: Ctx, agent: string, questions: Question[]): Promise<string>;
+  /**
+   * runs the scout's harvest of `questions`; returns a short findings summary.
+   * `opts.followup`: the questions are follow-up questions (they carry `followupOf`): no lead follow-ups, no model summary.
+   */
+  scout(ctx: Ctx, agent: string, questions: Question[], opts?: { followup?: boolean }): Promise<string>;
+  /** follow-up questions that the scout's own notes of this round raise (one call); raw, the engine validates; optional so that stub providers stay valid */
+  followups?(ctx: Ctx, agent: string, input: FollowupInput): Promise<RawFollowup[]>;
+  /** the moderator: which uncited usable notes would add to the report (one call); null when the reply was unusable; optional like `followups` */
+  moderate?(ctx: Ctx, input: ModerateInput): Promise<RawModeration | null>;
   review(ctx: Ctx, notes: Note[]): Promise<Review[]>;
   /** report stage 1: title and sections (heading + note ids) chosen from the usable notes; null when the reply was unusable. The engine validates it. */
   outline(ctx: Ctx, notes: Note[], input: OutlineInput): Promise<RawOutline | null>;
