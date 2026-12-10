@@ -116,7 +116,7 @@ test('a write validates everything first and changes nothing when one value is w
     { WOA_HUMAN_NAME: 'x'.repeat(41) }, { WOA_HUMAN_NAME: 'a"b' }, { WOA_HUMAN_NAME: 'a\nb' }, { WOA_HUMAN_NAME: 7 },
     { WOA_AGENT_NAMES: { 'scout-a': 'x'.repeat(25) } }, { WOA_AGENT_NAMES: { 'scout-a': 'A,B' } }, { WOA_AGENT_NAMES: { hacker: 'X' } },
     { WOA_AGENT_NAMES: ['x'] }, { WOA_AGENT_NAMES: { 'scout-a': 3 } }, { WOA_EXTRA_SOURCES: 'arxiv' }, { WOA_EXTRA_SOURCES: ['arxiv'] },
-    { WOA_LLM_URL: 'http://evil.example' }, { WOA_MODEL: 'x' }, { OPENAI_API_KEY: 'sk-x' }, { PATH: '/tmp' }, { __proto__x: 1 },
+    { WOA_LMS_BIN: '/tmp/evil' }, { WOA_SEARXNG_URL: 'http://evil.example' }, { WOA_MODEL: 'x' }, { OPENAI_API_KEY: 'sk-x' }, { PATH: '/tmp' }, { __proto__x: 1 },
   ];
   for (const b of bad) {
     assert.throws(() => st.writeSettings(b, c), (e: any) => e instanceof st.SettingsError && e.status === 400, JSON.stringify(b));
@@ -198,7 +198,8 @@ test('secrets and anything outside the whitelist are never written', () => {
   for (const line of file.split('\n').filter(Boolean)) assert.ok(st.SETTING_KEYS.includes(line.split('=')[0]), line);
   // the whitelist is a subset of what the file loader accepts at start-up
   for (const k of st.SETTING_KEYS) assert.ok((cfg.CONFIG_KEYS as readonly string[]).includes(k), k);
-  assert.ok(!st.SETTING_KEYS.some((k) => /KEY|TOKEN|SECRET|URL/.test(k)));
+  // the one address the page may change is the local model server's (validated as a plain http(s) URL); never a key, token or secret
+  assert.deepEqual(st.SETTING_KEYS.filter((k) => /KEY|TOKEN|SECRET|URL/.test(k)), ['WOA_LLM_URL']);
 });
 
 test('without WOA_CONFIG a test never gets the real woa.config', () => {
@@ -252,7 +253,8 @@ test('GET /api/settings answers the snapshot, PUT writes and answers it again', 
 test('PUT /api/settings: bad values 400, unknown keys 400, locked 409, wrong method 405, bad body 400', async () => {
   const before = readFileSync(cfgFile, 'utf8');
   assert.equal((await call('PUT', '/api/settings', { settings: { WOA_FOLLOWUPS: 9 } })).status, 400);
-  assert.equal((await call('PUT', '/api/settings', { settings: { WOA_LLM_URL: 'http://x' } })).status, 400);
+  assert.equal((await call('PUT', '/api/settings', { settings: { WOA_LMS_BIN: '/tmp/x' } })).status, 400);
+  assert.equal((await call('PUT', '/api/settings', { settings: { WOA_LLM_URL: 'ftp://x' } })).status, 400);
   assert.equal((await call('PUT', '/api/settings', { settings: [] })).status, 400);
   assert.equal((await call('PUT', '/api/settings', {})).status, 400);
   assert.equal((await call('PUT', '/api/settings', '{not json')).status, 400);

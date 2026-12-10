@@ -5,7 +5,7 @@
 
 import { execFile } from 'node:child_process';
 import { probeModels } from './llm.ts';
-import { SPLASH_NOT_RUNNING, localServer } from './local-server.ts';
+import { LOCAL_SERVER_LABEL, localServer, localServerManaged, notRunningMessage } from './local-server.ts';
 import { getActive } from './providers.ts';
 import {
   getModelState,
@@ -214,7 +214,7 @@ async function startSearch(): Promise<void> {
   st.search = { ...st.search, state: 'ready', provider: 'searxng', detail: '' };
 }
 
-// ---- the local model server (LM Studio, or Splash which is only looked at) ----
+// ---- the local model server (LM Studio, or a connected server which is only looked at) ----
 async function startModel(): Promise<void> {
   if (getActive().provider !== 'local') {
     // a cloud provider is active: LM Studio is left exactly as it is (no server start, no model load)
@@ -222,15 +222,18 @@ async function startModel(): Promise<void> {
     st.model = { ...st.model, state: 'off', detail: 'a cloud provider is active' };
     return;
   }
-  if (localServer() === 'splash') {
-    // Splash is started by the person in Terminal: the app only looks (never `lms`, never starts anything)
-    const p = await probeModels(1500);
-    if (!p.reachable) {
-      st.lmStudio = { ...st.lmStudio, state: 'unavailable', detail: SPLASH_NOT_RUNNING };
-      st.model = { ...st.model, state: 'unavailable', detail: SPLASH_NOT_RUNNING };
+  if (!localServerManaged()) {
+    // a connected server is started by the person: the app only looks (never `lms`, never starts anything)
+    const server = localServer();
+    const label = LOCAL_SERVER_LABEL[server];
+    const ms = await getModelState();
+    if (!ms.serverRunning) {
+      st.lmStudio = { ...st.lmStudio, state: 'unavailable', detail: notRunningMessage(server) };
+      st.model = { ...st.model, state: 'unavailable', detail: notRunningMessage(server) };
     } else {
       st.lmStudio = { ...st.lmStudio, state: 'ready', detail: '' };
-      st.model = p.models.length ? { ...st.model, state: 'ready', key: p.models[0], detail: 'served by Splash' } : { ...st.model, state: 'off', detail: 'Splash reports no model' };
+      if (ms.selected) st.model = { ...st.model, state: 'ready', key: ms.selected, detail: `served by ${label}` };
+      else st.model = { ...st.model, state: 'off', detail: ms.available.length ? 'no model chosen; pick one in the page' : `${label} reports no model` };
     }
     return;
   }

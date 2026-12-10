@@ -148,7 +148,7 @@ test('setting: whitelisted, default lmstudio, validated, written and removed in 
   assert.equal(s.value, 'lmstudio');
   assert.equal(s.locked, false);
   assert.equal(s.apply, 'next-run');
-  for (const bad of ['lmStudio', 'ollama', '', 1, true, {}]) assert.throws(() => st.writeSettings({ WOA_LOCAL_SERVER: bad }, ctx), /must be "lmstudio" or "splash"/);
+  for (const bad of ['lmStudio', 'vllm', '', 1, true, {}]) assert.throws(() => st.writeSettings({ WOA_LOCAL_SERVER: bad }, ctx), /must be one of: lmstudio, ollama, llamacpp, splash, custom/);
   const r = st.writeSettings({ WOA_LOCAL_SERVER: 'splash' }, ctx);
   assert.deepEqual(r.changed, ['WOA_LOCAL_SERVER']);
   assert.equal(readFileSync(ctx.path, 'utf8'), 'WOA_LOCAL_SERVER=splash\n');

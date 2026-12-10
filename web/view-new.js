@@ -249,6 +249,10 @@ function modelReady() {
     if (!m.serverRunning) return { ok: false, why: 'Start Splash in Terminal first' };
     return m.selected ? { ok: true } : { ok: false, why: 'Splash reports no model' };
   }
+  if (m && m.server && m.server !== 'lmstudio') {
+    if (!m.serverRunning) return { ok: false, why: 'The model server is not answering. Start it, or check Settings.' };
+    return m.selected ? { ok: true } : { ok: false, why: 'Choose a model in Settings' };
+  }
   if (m && m.lmsAvailable) {
     if (m.busy) return { ok: false, why: 'The model is loading. This can take a minute.' };
     return (m.loaded || []).length ? { ok: true } : { ok: false, why: 'Connect a model first' };

@@ -97,7 +97,9 @@ async function askQuit() {
     body: (running ? 'The research run that is active will be stopped. ' : '') +
       (localServerId() === 'splash'
         ? 'The app will stop the search container if it started it, and then close. Splash keeps running in Terminal; the app never starts or stops it.'
-        : 'The app will free the memory it started (the model, the LM Studio server and the search container, only the ones it started itself) and then close.'),
+        : localServerId() !== 'lmstudio'
+          ? 'The app will stop the search container if it started it, and then close. Your model server keeps running; the app never starts or stops it.'
+          : 'The app will free the memory it started (the model, the LM Studio server and the search container, only the ones it started itself) and then close.'),
     confirm: 'Quit',
     tone: 'danger',
   });

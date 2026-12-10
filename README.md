@@ -33,8 +33,10 @@ in the report.
 
 ## Quick start
 
-You need [Node 24](https://nodejs.org) or newer and [LM Studio](https://lmstudio.ai). There is
-nothing else to install and nothing to build.
+You need [Node 24](https://nodejs.org) or newer and a local model server. The quick start uses
+[LM Studio](https://lmstudio.ai), which the tool can start and load for you. Ollama, llama.cpp and
+any other server with an OpenAI-compatible API work too: see
+[Other model servers](#other-model-servers). There is nothing else to install and nothing to build.
 
 1. Get the project:
 
@@ -60,8 +62,22 @@ nothing else to install and nothing to build.
 A thorough run takes from 40 to 90 minutes on an M5 Pro with 64 GB. Start it, answer its
 questions and do something else.
 
-Optional steadier search through a local SearXNG container, a second local server (Splash) and
-cloud models with your own key are in [docs/SETUP.md](docs/SETUP.md).
+Optional steadier search through a local SearXNG container and cloud models with your own key are
+in [docs/SETUP.md](docs/SETUP.md).
+
+### Other model servers
+
+LM Studio is the default, not a requirement. Under **Settings > Model > Local model server** you
+can choose:
+
+| Server | What the tool does |
+|---|---|
+| **LM Studio** | Starts its server and loads, unloads and downloads models for you. |
+| **Ollama**, **llama.cpp**, **Splash** | You start the server. The tool talks to it at its usual address and lets you pick one of the models it lists. |
+| **Other server** | The same, at any address you type: vLLM, Jan, KoboldCpp, LocalAI or a machine on your network. |
+
+The model needs tool calling and a context window of about 32,000 tokens, which you set where you
+start the server. Details are in [docs/SETUP.md](docs/SETUP.md#local-model-server).
 
 ## The macOS app
 
@@ -111,13 +127,17 @@ More in [docs/USING.md](docs/USING.md#how-a-run-works).
   and sources are there so you can check.
 - **Search can be blocked.** Public search engines limit busy research. When that happens the run
   stops and says so.
-- **Still early.** It has been run on macOS with two models. Linux, Windows, other models and
-  other OpenAI-compatible servers are untested.
+- **Still early.** It has been run on macOS with two models, through LM Studio and Splash. Ollama,
+  llama.cpp and other OpenAI-compatible servers use the same code path and are covered by
+  automated tests against a stand-in server, but have not been run for a full research yet.
+  Linux, Windows and other models are untested. Reports from your setup are welcome.
 
 ## Privacy and safety
 
 - The server listens on 127.0.0.1 only.
-- With a local model, only search queries and page requests leave your machine.
+- With a local model, only search queries and page requests leave your machine. If you point the
+  tool at a model server on another machine, your task and notes go to that machine, and the
+  Settings page says so.
 - With a cloud model, your task, your context, the pages the team reads and its notes are sent to
   that provider. The app asks you once per provider before the first run.
 - The scouts have three tools: `web_search`, `fetch_page` and `save_note`. They cannot read your

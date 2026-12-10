@@ -146,13 +146,33 @@ export const activeProvider = () => (store.providers && store.providers.active &
 export const activeModel = () => (store.providers && store.providers.active && store.providers.active.model) || '';
 export const providerInfo = (id) => (store.providers && store.providers.providers.find((p) => p.id === id)) || null;
 export const providerLabel = (id) => { const p = providerInfo(id); return p ? p.label : id === 'openai' ? 'OpenAI' : id === 'gemini' ? 'Gemini' : id === 'anthropic' ? 'Claude' : String(id); };
-/** The local model server in use: 'lmstudio' or 'splash'. The Settings value first, then what the server reports. */
+/**
+ * The local model servers. LM Studio is managed (the app loads and unloads its models); the others are connected: the person
+ * starts them and the app only talks to them. Keep in step with LOCAL_SERVER_DEFS in src/engine/local-server.ts.
+ */
+export const LOCAL_SERVERS = {
+  lmstudio: { label: 'LM Studio', managed: true, url: 'http://localhost:1234/v1', command: '' },
+  ollama: { label: 'Ollama', managed: false, url: 'http://localhost:11434/v1', command: 'ollama serve' },
+  llamacpp: { label: 'llama.cpp', managed: false, url: 'http://localhost:8080/v1', command: 'llama-server -m <model.gguf> -c 32768' },
+  splash: { label: 'Splash', managed: false, url: 'http://localhost:8000/v1', command: 'splash serve --model <model>' },
+  custom: { label: 'Other server', managed: false, url: '', command: '' },
+};
+/** The local model server in use. The Settings value first, then what the server reports. */
 export const localServerId = () => {
   const s = store.settings && store.settings.settings && store.settings.settings.WOA_LOCAL_SERVER;
   const v = (s && s.value) || (store.modelState && store.modelState.server) || (store.config && store.config.localServer);
-  return v === 'splash' ? 'splash' : 'lmstudio';
+  return Object.hasOwn(LOCAL_SERVERS, v) ? v : 'lmstudio';
 };
-export const localServerLabel = () => (localServerId() === 'splash' ? 'Splash' : 'LM Studio');
+export const localServerLabel = (id) => LOCAL_SERVERS[Object.hasOwn(LOCAL_SERVERS, id) ? id : localServerId()].label;
+/** A name for a sentence: "the model server" instead of "Other server". */
+export const localServerName = (id) => (id === 'custom' ? 'the model server' : localServerLabel(id));
+/** True when the address is this computer, so nothing leaves it. */
+export const isThisComputer = (url) => {
+  try {
+    const hn = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase();
+    return hn === 'localhost' || hn.endsWith('.localhost') || hn === '::1' || /^127\./.test(hn);
+  } catch { return true; }
+};
 export const SPLASH_COMMAND = 'splash serve --model <model>';
 export const isCloud = (id) => id === 'openai' || id === 'gemini' || id === 'anthropic';
 

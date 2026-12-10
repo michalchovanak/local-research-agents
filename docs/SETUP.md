@@ -5,7 +5,7 @@ search, cloud models and the configuration file.
 
 - [Requirements](#requirements)
 - [Which model?](#which-model)
-- [Local model server: LM Studio or Splash](#local-model-server)
+- [Local model server: LM Studio, Ollama, llama.cpp or any other](#local-model-server)
 - [The macOS app](#the-macos-app)
 - [Search with SearXNG](#search-with-searxng-optional)
 - [Cloud models and API keys](#cloud-models-and-api-keys)
@@ -14,7 +14,9 @@ search, cloud models and the configuration file.
 ## Requirements
 
 - **Node 24 or newer.** No dependencies and no build step.
-- **[LM Studio](https://lmstudio.ai)** with one model, or any other OpenAI-compatible server.
+- **A local model server** with one model: [LM Studio](https://lmstudio.ai) (the default), Ollama,
+  llama.cpp, Splash or any other server with an OpenAI-compatible API. See
+  [Local model server](#local-model-server).
 - **Optional: Docker or OrbStack** for a local SearXNG search container. Without it the scouts
   search through DuckDuckGo.
 - **Optional: macOS 13 or newer** and the Xcode Command Line Tools, for the native app.
@@ -41,18 +43,55 @@ lives in `src/engine/model-catalog.ts`; its header explains how to add or correc
 
 ## Local model server
 
-Under **Settings > Model > This computer**, choose **LM Studio** (the default) or **Splash**.
+Under **Settings > Model > This computer**, choose the program that runs the model. There are two
+kinds.
 
-With LM Studio the app can load, unload and download models for you.
+**Managed: LM Studio (the default).** The app starts LM Studio's server and can load, unload and
+download models for you. It loads a model with a 32,768 token context window.
 
-With Splash you start it yourself in Terminal, for example
-`splash serve --model unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M`, and leave that window open. The app only
-talks to it (`http://localhost:8000/v1`, or the port in `SPLASH_PORT`): it never starts, stops or
-configures Splash, never calls `lms`, and has no load, unload or download buttons for it. Splash
-serves one model; a run uses the model Splash reports.
+**Connected: everything else.** You start the server yourself and leave it running. The app only
+talks to it: it never starts, stops or configures it, and has no load, unload or download buttons
+for it.
 
-The choice is saved as `WOA_LOCAL_SERVER=splash` in `woa.config` and applies from the next run.
-`WOA_LLM_URL`, when set, wins over both default addresses.
+| Choice | Usual address | How you start it |
+|---|---|---|
+| Ollama | `http://localhost:11434/v1` | `ollama serve` (or the Ollama app) |
+| llama.cpp | `http://localhost:8080/v1` | `llama-server -m <model.gguf> -c 32768` |
+| Splash | `http://localhost:8000/v1` (or the port in `SPLASH_PORT`) | `splash serve --model <model>` |
+| Other server | the address you type | vLLM, Jan, KoboldCpp, LocalAI, a machine on your network |
+
+For a connected server the Settings page shows:
+
+- **Address.** Empty means the usual address above. You can type `localhost:11434`; the page adds
+  `http://` and `/v1`. Only plain `http` and `https` addresses are accepted.
+- **Model.** The models the server lists at `/v1/models`. If it lists one, that one is used. If
+  it lists several, you choose one and the team uses it. Splash serves one model per process, so
+  there is nothing to choose.
+
+What a connected server needs:
+
+- **An OpenAI-compatible API** with `GET /v1/models` and `POST /v1/chat/completions`.
+- **Tool calling.** The scouts work through three tools, so the model and the server must support
+  function calls in the OpenAI format.
+- **About 32,000 tokens of context.** The app cannot set this on a connected server; set it where
+  you start the server (for Ollama the context length setting, for llama.cpp `-c`). With a smaller
+  window long pages and notes are cut short and the report gets worse.
+- **Parallel requests.** The team sends up to `WOA_PARALLEL` requests at once (2 by default). If
+  your server handles one request at a time, it still works, only slower. Some servers divide the
+  context window among parallel slots; if yours does, raise the window or turn off parallel
+  requests under **Settings > Research steps**.
+- **No API key.** A local server that asks for a key is not supported yet.
+
+If the address is not this computer, your task, the pages the team reads and its notes are sent to
+that machine. The page tells you when that is the case.
+
+The choices are saved in `woa.config` as `WOA_LOCAL_SERVER` (`lmstudio`, `ollama`, `llamacpp`,
+`splash` or `custom`), `WOA_LLM_URL` (the address) and `WOA_LOCAL_MODEL` (the model on a connected
+server), and apply from the next run. `WOA_LLM_URL`, when set, wins over every usual address.
+
+Status: LM Studio and Splash have been used for full research runs. Ollama, llama.cpp and other
+servers share Splash's code path and are tested against a stand-in server, but nobody has reported
+a full run on them yet. If you try one, please open an issue with what you saw.
 
 ## The macOS app
 
@@ -146,15 +185,16 @@ Most settings apply to the next run with no restart; the search engine applies a
 the app, and the page says so. A setting that is also set as an environment variable outside the
 file is shown as locked, because the environment wins.
 
-Some variables are only in the file or the environment, not on the page: `PORT`, `WOA_LLM_URL`,
+Some variables are only in the file or the environment, not on the page: `PORT`,
 `WOA_LMS_BIN`, `WOA_MODEL`, `WOA_SEARXNG_URL`, `WOA_SEARXNG_CONTAINER`, `WOA_PROVIDER` and the
 other `WOA_` tuning variables. The most useful ones:
 
 | Variable | Default | Meaning | On the Settings page |
 |---|---|---|---|
 | `PORT` | `4317` | port of the local server | no |
-| `WOA_LOCAL_SERVER` | `lmstudio` | `lmstudio` or `splash`: the local model server | Model (next run) |
-| `WOA_LLM_URL` | `http://localhost:1234/v1` (Splash: `http://localhost:8000/v1`) | OpenAI-compatible server to use; wins over both defaults | no |
+| `WOA_LOCAL_SERVER` | `lmstudio` | `lmstudio`, `ollama`, `llamacpp`, `splash` or `custom`: the local model server | Model (next run) |
+| `WOA_LLM_URL` | the usual address of the chosen server | address of the OpenAI-compatible server; wins over every usual address | Model, for a connected server (next run) |
+| `WOA_LOCAL_MODEL` | none | the model to use on a connected server that lists several | Model (next run) |
 | `WOA_MODEL` | none | model to load at startup | no (the Model section loads one now) |
 | `WOA_SEARCH` | `ddg` | `ddg` or `searxng` | Search (after a restart) |
 | `WOA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra search sources, `none` = off | Search |

@@ -1,6 +1,6 @@
 // The model: where it runs, which one, and what state it is in. Shared by the sidebar (status, one-click Connect)
 // and the Settings page (the full controls). One place for the requests, so both always agree.
-import { api, store, notify, refreshModel, refreshConfig, refreshProviders, activeProvider, activeModel, providerInfo, providerLabel, isCloud, localServerId } from './core.js';
+import { api, store, notify, refreshModel, refreshConfig, refreshProviders, activeProvider, activeModel, providerInfo, providerLabel, isCloud, localServerId, localServerLabel, localServerName, LOCAL_SERVERS } from './core.js';
 import { speedLine, SPEED_TITLE } from './state.js';
 
 const GIB = 1024 ** 3;
@@ -51,6 +51,14 @@ export function modelStatus() {
   }
   if (store.modelError && !m) return { tone: 'warn', name: 'Unknown', sub: store.modelError };
   if (!m) return { tone: 'none', name: cfg ? cfg.model || 'Unknown' : 'Checking…', sub: cfg && cfg.llmReachable === false ? (cfg.localServer === 'splash' ? 'Splash is not running' : 'Not reachable') : '' };
+  if (m.server !== 'splash' && LOCAL_SERVERS[m.server] && !LOCAL_SERVERS[m.server].managed) {
+    // a connected server (Ollama, llama.cpp, another address): the person starts it; the app only reports what it answers
+    const label = localServerLabel(m.server);
+    const cmd = LOCAL_SERVERS[m.server].command;
+    if (!m.serverRunning) return { tone: 'warn', name: label, sub: 'Not answering', title: cmd ? 'Start it in a terminal with: ' + cmd : 'Start it, or check its address in Settings' };
+    if (!m.selected) return { tone: 'warn', name: label, sub: (m.available || []).length ? 'Choose a model' : 'Running, but no model listed', action: 'choose' };
+    return { tone: 'ok', name: m.selected, sub: ['Running on ' + localServerName(m.server), speed].filter(Boolean).join(' · '), title: speedTitle };
+  }
   if (m.server === 'splash') {
     // Splash is started by the person in Terminal; the app only reports what it answers
     if (!m.serverRunning) return { tone: 'warn', name: 'Splash', sub: 'Not running', title: 'Start it in Terminal with: splash serve --model <model>' };

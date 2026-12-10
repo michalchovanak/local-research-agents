@@ -6,7 +6,7 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { probeModels, llmUrl } from './engine/llm.ts';
 import { LmsError, getModelState, loadModel, noModelMessage, unloadModels } from './engine/lms.ts';
-import { SPLASH_NO_CONTROL, localServer } from './engine/local-server.ts';
+import { localServer, localServerManaged, noControlMessage } from './engine/local-server.ts';
 import { startRun } from './engine/run.ts';
 import { parseFocus } from './engine/lenses.ts';
 import { KeyChangeError, PROVIDER_IDS, ProviderError, acknowledge, getActive, isCloud, isProviderId, listModels, providerStatus, readSettings, removeKey, saveKey, scrub, setActive } from './engine/providers.ts';
@@ -340,7 +340,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (!sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
     try {
       if (sub === 'cancel') return sendJson(res, 200, cancelDownload());
-      if (localServer() === 'splash') return fail(res, 409, SPLASH_NO_CONTROL);
+      if (!localServerManaged()) return fail(res, 409, noControlMessage(localServer()));
       if (activeRun()) return fail(res, 409, 'a run is active; wait for it to finish before downloading a model');
       let body: Record<string, unknown> = {};
       try {
@@ -366,7 +366,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       }
       if (method !== 'POST') return fail(res, 405, 'method not allowed');
       if (parts[1] === 'load' || parts[1] === 'unload') {
-        if (localServer() === 'splash') return fail(res, 409, SPLASH_NO_CONTROL);
+        if (!localServerManaged()) return fail(res, 409, noControlMessage(localServer()));
       }
       if (parts[1] === 'load') {
         let body: Record<string, unknown> = {};

@@ -13,7 +13,7 @@ import { followupLimit } from './followups.ts';
 import { moderatorEnabled } from './moderator.ts';
 import { parallelism } from './parallel.ts';
 import { MAX_INTAKE_WAIT_SEC, humanName, intakeWaitDefault } from './human.ts';
-import { LOCAL_SERVERS, parseLocalServer } from './local-server.ts';
+import { LOCAL_SERVERS, normalizeBaseUrl, parseLocalServer } from './local-server.ts';
 import { EXTRA_SOURCES, enabledSources } from './sources.ts';
 import { AGENTS } from './types.ts';
 
@@ -51,8 +51,33 @@ const DEFS: Def[] = [
   {
     key: 'WOA_LOCAL_SERVER', apply: 'next-run', default: 'lmstudio',
     fromRaw: (raw) => parseLocalServer(raw),
-    check: (i) => (typeof i === 'string' && (LOCAL_SERVERS as readonly string[]).includes(i) ? { ok: true, value: i } : { ok: false, error: 'the local model server must be "lmstudio" or "splash"' }),
+    check: (i) => (typeof i === 'string' && (LOCAL_SERVERS as readonly string[]).includes(i) ? { ok: true, value: i } : { ok: false, error: `the local model server must be one of: ${LOCAL_SERVERS.join(', ')}` }),
     toRaw: (v) => (v === 'lmstudio' ? null : String(v)),
+  } satisfies Def<string> as Def,
+  {
+    // the address of the local server; empty = the default address of the selected server
+    key: 'WOA_LLM_URL', apply: 'next-run', default: '',
+    fromRaw: (raw) => raw.trim().replace(/\/+$/, ''),
+    check(input) {
+      if (typeof input !== 'string') return { ok: false, error: 'the server address must be text' };
+      if (!input.trim()) return { ok: true, value: '' };
+      const url = normalizeBaseUrl(input);
+      return url ? { ok: true, value: url } : { ok: false, error: 'the server address must look like http://localhost:11434/v1 (http or https, no user name, password or query)' };
+    },
+    toRaw: (v) => v || null,
+  } satisfies Def<string> as Def,
+  {
+    // the model to use on a connected server that lists several (Ollama, llama.cpp, another server)
+    key: 'WOA_LOCAL_MODEL', apply: 'next-run', default: '',
+    fromRaw: (raw) => raw.trim(),
+    check(input) {
+      if (typeof input !== 'string') return { ok: false, error: 'the model must be text' };
+      const m = input.trim();
+      if (ctl.test(m) || m.includes('"')) return { ok: false, error: 'the model name cannot contain quotes or control characters' };
+      if (m.length > 200) return { ok: false, error: 'the model name can be at most 200 characters' };
+      return { ok: true, value: m };
+    },
+    toRaw: (v) => v || null,
   } satisfies Def<string> as Def,
   {
     key: 'WOA_FOLLOWUPS', apply: 'next-run', default: 2,

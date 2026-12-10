@@ -44,9 +44,10 @@ runs/<runId>/notes.md       the same as a readable Markdown file, regenerated on
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `4317` | HTTP port |
-| `WOA_LOCAL_SERVER` | `lmstudio` | which local model server the `local` provider talks to: `lmstudio` or `splash` (see "Local model server: LM Studio or Splash"). Also an allowed `woa.config` key and a Settings page setting |
+| `WOA_LOCAL_SERVER` | `lmstudio` | which local model server the `local` provider talks to: `lmstudio`, `ollama`, `llamacpp`, `splash` or `custom` (see "Local model server: LM Studio or Splash" and "Connected servers"). Also an allowed `woa.config` key and a Settings page setting |
 | `SPLASH_PORT` | `8000` | port of Splash on `127.0.0.1`, read only when `WOA_LOCAL_SERVER=splash` (Splash's own variable; the app never sets it) |
-| `WOA_LLM_URL` | per server: `http://localhost:1234/v1` (LM Studio), `http://localhost:${SPLASH_PORT or 8000}/v1` (Splash) | OpenAI-compatible base URL of the local server; when set it wins over both defaults |
+| `WOA_LLM_URL` | per server: `http://localhost:1234/v1` (LM Studio), `http://localhost:11434/v1` (Ollama), `http://localhost:8080/v1` (llama.cpp), `http://localhost:${SPLASH_PORT or 8000}/v1` (Splash, and `custom` until an address is set) | OpenAI-compatible base URL of the local server; when set it wins over every default. Also an allowed `woa.config` key and a Settings page setting |
+| `WOA_LOCAL_MODEL` | unset | the model used on a connected server that lists several (see "Connected servers"). Also an allowed `woa.config` key and a Settings page setting |
 | `WOA_MODEL` | unset | model id used when no model was loaded through the API (see `selected` under "Local model control"); never auto-detected from `/models` |
 | `WOA_LMS_BIN` | `~/.lmstudio/bin/lms`, else `lms` on PATH | path of the LM Studio CLI |
 | `WOA_SEARCH` | `ddg` | `ddg` (DuckDuckGo HTML) or `searxng` |
@@ -597,7 +598,7 @@ All JSON unless noted. Errors: `{ "error": "message" }` with a 4xx/5xx status.
 
 | Method & path | Body / query | Response |
 |---|---|---|
-| `GET /api/config` | | `{ llmUrl, localServer, model, search, mockForced, llmReachable }`; `localServer` is `lmstudio` or `splash`; `search` is the provider in effect now (`ddg` or `searxng`) |
+| `GET /api/config` | | `{ llmUrl, localServer, model, search, mockForced, llmReachable }`; `localServer` is `lmstudio`, `ollama`, `llamacpp`, `splash` or `custom`; `search` is the provider in effect now (`ddg` or `searxng`) |
 | `GET /api/providers` | | `{ active: { provider, model }, providers: [{ id, label, cloud, configured, source: "env"\|"store"\|null, hint, envVar, keyUrl, acknowledged }] }`; `hint` is `••••` plus the last 4 characters, never the key |
 | `PUT /api/providers/:id/key` | `{ key }` | `200` status of that provider. The key is checked against the provider's list-models endpoint first and stored only if accepted (`422` rejected, `502` provider unreachable, `409` key comes from the environment) |
 | `DELETE /api/providers/:id/key` | | `200` status; `409` for an environment key |
@@ -646,7 +647,9 @@ The Settings page reads and writes a few settings through `GET` / `PUT /api/sett
 | `WOA_HUMAN_NAME` | string, at most 40 characters, no quotes | the text (`You` removes the line) | next run |
 | `WOA_INTAKE_WAIT` | integer 0..600 | the number | next run |
 | `WOA_EXTRA_SOURCES` | boolean (`false` = `none`; `true` = all three, the line is removed) | `none` or removed | next run |
-| `WOA_LOCAL_SERVER` | `"lmstudio"` or `"splash"` | `splash`, or removed for `lmstudio` | next run |
+| `WOA_LOCAL_SERVER` | `"lmstudio"`, `"ollama"`, `"llamacpp"`, `"splash"` or `"custom"` | the value, or removed for `lmstudio` | next run |
+| `WOA_LLM_URL` | text: an `http(s)` address with no user name, password, query or fragment, at most 300 characters; a missing scheme becomes `http://` and a missing path `/v1`; `""` = the default of the selected server | the normalized address, or removed when empty | next run |
+| `WOA_LOCAL_MODEL` | text, at most 200 characters, no quotes or control characters; `""` = no choice | the model id, or removed when empty | next run |
 | `WOA_SEARCH` | `"searxng"` or `"ddg"` | the text | after a restart: the search engine is chosen once, when the app starts its services |
 
 - **Precedence is unchanged.** A variable set in the environment before the app started wins over the file. Such a setting
@@ -742,6 +745,28 @@ under `/v1`, no key. The app only talks to it: it never starts, stops or configu
 - The chat request is the same plain OpenAI-compatible body for both servers. `<think>...</think>` in the answer is removed as before.
 - Managed startup with Splash only probes and reports (`lmStudio` and `model` in `GET /api/services` describe the local server); nothing is started.
 
+### Connected servers: Ollama, llama.cpp and any other address
+
+Servers come in two kinds (`LOCAL_SERVER_DEFS` in `src/engine/local-server.ts`): LM Studio is **managed** (the app controls it through
+`lms`); every other value of `WOA_LOCAL_SERVER` is **connected**: the person starts it and the app only talks to it, exactly as with Splash.
+`ollama`, `llamacpp` and `custom` differ from each other only in their label, default address and the start command shown to the person.
+
+- `GET /api/model` returns `{ "server": "ollama" | "llamacpp" | "custom", "lmsAvailable": false, "serverRunning", "busy": false, "selected", "loaded", "available" }`
+  built from `GET {base}/models`. `available` is the list (`name` = `key`, `sizeBytes` 0) without the obvious non-chat ids
+  (embeddings, rerankers, speech). `selected` is `WOA_LOCAL_MODEL` if the server lists it, else `WOA_MODEL` if the server lists it, else the
+  only model when there is exactly one, else `null`. `loaded` is `[selected]` or empty: the app does not know what the server holds in memory.
+- The model is chosen with `PUT /api/settings { "settings": { "WOA_LOCAL_MODEL": "<id>" } }`, not with `POST /api/model/load`.
+- `POST /api/model/load`, `POST /api/model/unload` and `POST /api/models/download` answer `409`
+  `<Label> is not controlled by this app: it loads and unloads its models itself. Choose the model in Settings.`
+- `POST /api/runs` answers `409` when the server does not answer (`<Label> is not running. Start it in a terminal with \`<command>\`, or check
+  its address in Settings.`; for `custom`: `The model server does not answer. Start it, or check its address in Settings.`), when it lists
+  several models and none is chosen (`<Label> lists more than one model. Choose one in Settings.`) or when it lists none
+  (`<Label> is running but lists no model.`).
+- The page changes the server with one `PUT` that also sets `WOA_LLM_URL` and `WOA_LOCAL_MODEL` to `null` when they came from the file, so
+  the new server starts at its own address. `web/core.js` keeps a copy of the table (`LOCAL_SERVERS`) for labels and commands.
+- The app cannot set the context window or the number of parallel slots of a connected server; the page says so.
+- Managed startup only probes and reports, as with Splash; `lms` is never run.
+
 ## Model recommendation and download (additive)
 
 Helps a new install pick a model that fits the machine. Code: `src/engine/hardware.ts` (detection),
@@ -787,7 +812,7 @@ Start (in the background; the HTTP server is already up and the page shows progr
    When it is running and answers HTTP (`/healthz`, up to 30 s) the search provider switches to `searxng`;
    in every other case (no docker, daemon down, container missing, no answer) it stays `ddg`. The container is
    never created and no image is pulled.
-3. LM Studio server: if `WOA_LLM_URL/models` does not answer, `lms server start` (recorded as started by us). With `WOA_LOCAL_SERVER=splash` this step only probes `/models` and reports it; nothing is started and `lms` is never run.
+3. LM Studio server: if `WOA_LLM_URL/models` does not answer, `lms server start` (recorded as started by us). With a connected server (`WOA_LOCAL_SERVER` other than `lmstudio`) this step only probes `/models` and reports it; nothing is started and `lms` is never run.
 4. Model: with `WOA_MODEL`: if already loaded it is left as is, otherwise the load of "Local model control"
    (`--context-length 32768 --gpu max --parallel 4`), recorded as loaded by us. Without `WOA_MODEL` nothing is loaded.
    Models loaded later through `POST /api/model/load` that were not loaded before also count as ours.

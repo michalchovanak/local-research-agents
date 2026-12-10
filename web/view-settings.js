@@ -1,7 +1,7 @@
 // SETTINGS: one page for everything that is not decided per run. Four sections with anchors (#/settings/model, /search, /team, /steps).
 // Layout like System Settings: grouped inset lists, label (and one line of explanation) on the left, the control on the right.
 // Settings are saved as they change (PUT /api/settings). An API key is write-only: it goes to the server once and is never shown again.
-import { h, api, store, subscribe, notify, announce, icon, btn, refreshProviders, refreshConfig, refreshModel, refreshServices, refreshSettings, activeProvider, activeModel, providerInfo, providerLabel, isCloud, localServerId, SPLASH_COMMAND } from './core.js';
+import { h, api, store, subscribe, notify, announce, icon, btn, refreshProviders, refreshConfig, refreshModel, refreshServices, refreshSettings, activeProvider, activeModel, providerInfo, providerLabel, isCloud, localServerId, localServerLabel, localServerName, isThisComputer, LOCAL_SERVERS, SPLASH_COMMAND } from './core.js';
 import { ui, effectiveSource, changeSource, setActive, modelAction, loadCloudModels, modelStatus, searchStatus, modelName, fmtSize, defaultPick, runIsActive } from './model.js';
 import { fitOf, FIT_LABEL, betterPick, offerDownload, downloadRunning, refreshHardware, needsModel, recommendationCard, cardKey } from './recommend.js';
 
@@ -192,20 +192,30 @@ function noteFor(key, st) {
 
 // ---------- saving ----------
 
-async function save(key, value) {
+const LOCAL_KEYS = ['WOA_LOCAL_SERVER', 'WOA_LLM_URL', 'WOA_LOCAL_MODEL'];
+
+/** Choosing another server also puts the address and the model choice back to that server's own (unless the environment sets them). */
+function saveServer(v) {
+  const all = (store.settings && store.settings.settings) || {};
+  const extra = {};
+  for (const k of ['WOA_LLM_URL', 'WOA_LOCAL_MODEL']) if (all[k] && !all[k].locked && all[k].source === 'file') extra[k] = null;
+  return save('WOA_LOCAL_SERVER', v, extra);
+}
+
+async function save(key, value, extra) {
   saving[key] = true;
   delete notes[key];
   clearTimeout(timers[key]);
   notify();
   try {
-    store.settings = await (await api('/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings: { [key]: value } }) })).json();
+    store.settings = await (await api('/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings: { ...(extra || {}), [key]: value } }) })).json();
     const st = store.settings.settings[key];
     if (!st.pendingRestart) {
       notes[key] = { tone: 'ok', text: 'Saved' };
       timers[key] = setTimeout(() => { if (notes[key] && notes[key].tone === 'ok') { delete notes[key]; notify(); } }, 2500);
     }
     announce('Saved');
-    if (key === 'WOA_LOCAL_SERVER') { await Promise.all([refreshModel(), refreshConfig(), refreshServices()]); refreshHardware(); }
+    if (LOCAL_KEYS.includes(key)) { await Promise.all([refreshModel(), refreshConfig(), refreshServices()]); refreshHardware(); }
   } catch (e) {
     notes[key] = { tone: 'error', text: 'Not saved: ' + e.message };
     await refreshSettings();
@@ -230,12 +240,15 @@ function stateRow(label, st, extra) {
   }, extra);
 }
 
+/** The local server's address points away from this computer (a machine on the network, say). */
+const localAway = () => localServerId() !== 'lmstudio' && !!(store.config && store.config.llmUrl) && !isThisComputer(store.config.llmUrl);
+
 function modelSection(off) {
   const src = effectiveSource();
   const list = (store.providers && store.providers.providers) || [];
   const rows = [];
   const options = (list.length ? list : [{ id: 'local', label: 'On this computer' }]).map((p) => [p.id, p.id === 'local' ? 'This computer' : p.label]);
-  rows.push(row('Run the model on', isCloud(src) ? 'Your research is sent to ' + who(src) + '.' : 'Nothing leaves this computer.', (l, d) => segmented(options, src, (v) => changeSource(v), { labelId: l, descId: d, fid: 'src', disabled: off || !store.providers })));
+  rows.push(row('Run the model on', isCloud(src) ? 'Your research is sent to ' + who(src) + '.' : localAway() ? 'The model server is at another address, not on this computer.' : 'Nothing leaves this computer.', (l, d) => segmented(options, src, (v) => changeSource(v), { labelId: l, descId: d, fid: 'src', disabled: off || !store.providers })));
   if (isCloud(src)) cloudRows(src, off, rows);
   else localRows(off, rows);
   const err = ui.error ? h('p', 'group-error', ui.error) : null;
@@ -249,7 +262,7 @@ function modelSection(off) {
   return sec;
 }
 
-const SERVER_OPTIONS = [['lmstudio', 'LM Studio'], ['splash', 'Splash']];
+const SERVER_OPTIONS = Object.keys(LOCAL_SERVERS).map((id) => [id, LOCAL_SERVERS[id].label]);
 
 /** The command the person runs in Terminal: selectable text with a Copy button. */
 function commandBox(text) {
@@ -280,14 +293,49 @@ function splashRows(off, rows) {
   rows.push(row('Address', 'The app talks to Splash at ' + url + '. Set SPLASH_PORT if Splash uses another port.', null));
 }
 
+/** Ollama, llama.cpp or any other OpenAI-compatible server: the person starts it; the page sets its address and picks one of the models it lists. */
+function connectedRows(server, off, rows) {
+  const m = store.modelState && store.modelState.server === server ? store.modelState : null;
+  const def = LOCAL_SERVERS[server];
+  const all = (store.settings && store.settings.settings) || {};
+  const us = all.WOA_LLM_URL;
+  const ms = all.WOA_LOCAL_MODEL;
+  const url = (us && us.value) || '';
+  const inUse = url || def.url;
+  const running = runIsActive();
+  rows.push(stateRow('Status', modelStatus()));
+  const away = inUse && !isThisComputer(inUse);
+  const addrDesc = server === 'custom'
+    ? 'The address of any server that speaks the OpenAI-compatible API (vLLM, Jan, KoboldCpp, LocalAI, a machine on your network). It usually ends in /v1.'
+    : 'Where ' + def.label + ' listens. Leave it empty for the usual address, ' + def.url + '.';
+  rows.push(row('Address', addrDesc + (away ? ' This address is not this computer: your task, the pages the team reads and its notes are sent there.' : ''),
+    (l, d) => textField(url, def.url || 'http://localhost:8000/v1', 300, (v) => { if (v !== url) save('WOA_LLM_URL', v); }, { labelId: l, descId: d, fid: 'llm-url', disabled: off || !us || us.locked || !!saving.WOA_LLM_URL }),
+    { note: noteFor('WOA_LLM_URL', us), cls: 'row--wide' }));
+  if (!m || !m.serverRunning) {
+    if (def.command) rows.push(row('Start ' + def.label, def.label + ' runs on its own, not in this app. Start it with this command and leave it running. The app only talks to it.', () => commandBox(def.command)));
+    else if (m) rows.push(row('Not answering', 'Nothing answers at ' + (inUse || 'this address') + '/models. Start the server, or correct the address.', null));
+  } else {
+    const avail = m.available || [];
+    if (!avail.length) rows.push(row('Model', localServerLabel(server) + ' is running but lists no model. Download or load one in ' + localServerName(server) + ' first.', null));
+    else {
+      const opts = (m.selected ? [] : [['', 'Choose…']]).concat(avail.map((a) => [a.key, a.key]));
+      rows.push(row('Model', avail.length === 1 ? 'The one model ' + localServerName(server) + ' lists.' : 'The models ' + localServerName(server) + ' lists. The team uses the one you choose.',
+        (l, d) => popup(opts, m.selected || '', (v) => { if (v) save('WOA_LOCAL_MODEL', v); }, { labelId: l, descId: d, fid: 'local-model', disabled: off || running || avail.length === 1 || !ms || ms.locked || !!saving.WOA_LOCAL_MODEL }),
+        { note: running ? h('p', 'row-note', 'Stop the run to change the model.') : noteFor('WOA_LOCAL_MODEL', ms) }));
+    }
+    rows.push(row('Context window', 'The team needs about 32,000 tokens of context and sends up to ' + ((store.config && store.config.parallel) || 2) + ' requests at once. This app cannot set that on ' + localServerName(server) + ': set it where you start the server. A smaller window cuts long pages and notes short.', null));
+  }
+}
+
 function localRows(off, rows) {
   const m = store.modelState;
   const running = runIsActive();
   const busy = !!ui.pending || !!(m && m.busy);
   const ss = store.settings && store.settings.settings && store.settings.settings.WOA_LOCAL_SERVER;
   const server = localServerId();
-  rows.push(row('Local model server', 'The program that runs the model on this computer. A change applies from the next run.', (l, d) => segmented(SERVER_OPTIONS, server, (v) => save('WOA_LOCAL_SERVER', v), { labelId: l, descId: d, fid: 'server', disabled: off || !ss || ss.locked }), { note: noteFor('WOA_LOCAL_SERVER', ss) }));
+  rows.push(row('Local model server', 'The program that runs the model. LM Studio is started and loaded by this app; the others you start yourself and the app talks to them. A change applies from the next run.', (l, d) => popup(SERVER_OPTIONS, server, (v) => saveServer(v), { labelId: l, descId: d, fid: 'server', disabled: off || !ss || ss.locked }), { note: noteFor('WOA_LOCAL_SERVER', ss) }));
   if (server === 'splash') { splashRows(off, rows); return; }
+  if (!LOCAL_SERVERS[server].managed) { connectedRows(server, off, rows); return; }
   rows.push(stateRow('Status', modelStatus()));
   if (!m || !m.lmsAvailable) {
     if (m) rows.push(row('LM Studio', 'The LM Studio command line tool (lms) was not found, so models cannot be loaded from here. Install LM Studio, or set WOA_LMS_BIN.'));

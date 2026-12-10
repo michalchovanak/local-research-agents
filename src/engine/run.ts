@@ -18,7 +18,7 @@ import { createMockProvider } from './mock.ts';
 import { mapPool, parallelism } from './parallel.ts';
 import { deriveVerdict } from './verdict.ts';
 import { probeModels, llmUrl } from './llm.ts';
-import { localServer } from './local-server.ts';
+import { localServer, localServerManaged, notRunningMessage } from './local-server.ts';
 import { PROVIDERS, isCloud, resolveKey } from './providers.ts';
 import { addNote, createRun, getRun, listNotes, readNote, readSectionCache, seedFromRun, setVerdict, writeReport, writeSectionCache } from './store.ts';
 import type { RunHandle } from './store.ts';
@@ -436,7 +436,9 @@ async function execute(h: RunHandle): Promise<void> {
     } else if (!(await probeModels(5000)).reachable) {
       startupError = localServer() === 'splash'
         ? `LLM unreachable at ${llmUrl()}. Splash is not running. Start it in Terminal with \`splash serve --model <model>\`, or set WOA_LLM_URL.`
-        : `LLM unreachable at ${llmUrl()}. Start LM Studio's server or set WOA_LLM_URL.`;
+        : localServerManaged()
+          ? `LLM unreachable at ${llmUrl()}. Start LM Studio's server or set WOA_LLM_URL.`
+          : `LLM unreachable at ${llmUrl()}. ${notRunningMessage(localServer())}`;
     } else {
       provider = createLlmProvider(run.model);
     }
