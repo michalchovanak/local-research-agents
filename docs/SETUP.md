@@ -120,45 +120,45 @@ Keep the app inside the project folder; it finds the project from its own locati
 
 ## Search with SearXNG (optional)
 
-DuckDuckGo works out of the box but limits how fast you can search. A local
-[SearXNG](https://docs.searxng.org) container is steadier. Create `searxng/settings.yml` in the
-project folder:
+There are two ways to search, and the first needs nothing:
 
-```yaml
-use_default_settings: true
-server:
-  secret_key: "replace-with-the-output-of-openssl-rand-hex-32"
-  limiter: false
-search:
-  formats:
-    - html
-    - json
-engines:
-  - name: bing
-    disabled: false
-  - name: brave
-    disabled: false
-  - name: yahoo
-    disabled: false
-```
+| | Set-up | When to use it |
+|---|---|---|
+| **DuckDuckGo** (the default) | none | To try the tool, and for occasional research. It limits how fast you can search. |
+| **SearXNG** | Docker or OrbStack, and one command | For regular or long research. It asks several search engines at once from a container on your own computer, so one blocked engine does not stop the run. |
 
-The `engines` block turns on more web engines than the default. With only one or two, a busy day
-of research gets them blocked and every search comes back empty; the team then stops the run and
-says so.
-
-Create the container once:
+To set up SearXNG, with Docker or OrbStack running:
 
 ```bash
-docker run -d --name woa-searxng -p 127.0.0.1:8899:8080 -v "$PWD/searxng:/etc/searxng" searxng/searxng:latest
+npm run searxng
 ```
 
-Then tell the server to use it:
+The command writes `searxng/settings.yml` with a fresh secret key, creates a container named
+`woa-searxng` on `http://127.0.0.1:8899`, waits until it answers a search and notes the address in
+`woa.config`. Running it again is safe: it starts the container if it is stopped and never
+overwrites your settings file. `npm run searxng -- remove` removes the container and keeps the
+settings.
 
-```bash
-WOA_SEARCH=searxng WOA_SEARXNG_URL=http://127.0.0.1:8899 npm start
-```
+Then:
 
-The app starts and stops this container but never creates it.
+- **In the macOS app** nothing more is needed. From its next start the app uses SearXNG, starts
+  and stops the container for you, and falls back to DuckDuckGo when Docker is not running.
+- **From a terminal**, start the tool with the search engine named, as the command prints at the end:
+
+  ```bash
+  WOA_SEARCH=searxng WOA_SEARXNG_URL=http://127.0.0.1:8899 npm start
+  ```
+
+  Started this way the container has to be running already (`docker start woa-searxng`).
+
+The settings file turns on more web engines than SearXNG's default. With only one or two, a busy
+day of research gets them blocked and every search comes back empty; the team then stops the run
+and says so. You can edit `searxng/settings.yml`; restart the container afterwards.
+
+If port 8899 is taken, choose another: `WOA_SEARXNG_URL=http://127.0.0.1:8898 npm run searxng`.
+
+The app starts and stops this container but never creates it; `npm run searxng` is the one place
+that does.
 
 ## Cloud models and API keys
 

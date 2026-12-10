@@ -12,6 +12,7 @@
     "app": "open \"Local Research Agents.app\"",
     "build:app": "bash scripts/build-app.sh",
     "test": "node --test",
-    "eval": "node scripts/eval.ts"
+    "eval": "node scripts/eval.ts",
+    "searxng": "node scripts/searxng.ts"
   }
 }

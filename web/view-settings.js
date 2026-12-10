@@ -496,7 +496,7 @@ function searchSection(S, off) {
   const rows = [];
   rows.push(stateRow('Status', searchStatus()));
   const eng = S.WOA_SEARCH;
-  rows.push(row('Search engine', 'SearXNG runs in a local container (Docker or OrbStack); if it is not available the app uses DuckDuckGo. DuckDuckGo needs nothing set up.', (l, d) => segmented([['searxng', 'SearXNG'], ['ddg', 'DuckDuckGo']], eng.value, (v) => save('WOA_SEARCH', v), { labelId: l, descId: d, fid: 'search', disabled: off || eng.locked }), { tag: 'Applies after restart', note: noteFor('WOA_SEARCH', eng) }));
+  rows.push(row('Search engine', 'DuckDuckGo needs nothing set up. SearXNG is steadier for long research: it runs in a local container (Docker or OrbStack) that you create once with the command npm run searxng. If it is not available the app uses DuckDuckGo.', (l, d) => segmented([['searxng', 'SearXNG'], ['ddg', 'DuckDuckGo']], eng.value, (v) => save('WOA_SEARCH', v), { labelId: l, descId: d, fid: 'search', disabled: off || eng.locked }), { tag: 'Applies after restart', note: noteFor('WOA_SEARCH', eng) }));
   const ex = S.WOA_EXTRA_SOURCES;
   const names = { arxiv: 'arXiv', openalex: 'OpenAlex', hn: 'Hacker News' };
   const on = ex.value.length > 0;

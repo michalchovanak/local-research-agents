@@ -62,8 +62,10 @@ any other server with an OpenAI-compatible API work too: see
 A thorough run takes from 40 to 90 minutes on an M5 Pro with 64 GB. Start it, answer its
 questions and do something else.
 
-Optional steadier search through a local SearXNG container and cloud models with your own key are
-in [docs/SETUP.md](docs/SETUP.md).
+Search works out of the box through DuckDuckGo. For regular or long research, a local SearXNG
+container is steadier; with Docker or OrbStack running it is one command, `npm run searxng`
+([details](docs/SETUP.md#search-with-searxng-optional)). Cloud models with your own key are in
+[docs/SETUP.md](docs/SETUP.md).
 
 ### Other model servers
 

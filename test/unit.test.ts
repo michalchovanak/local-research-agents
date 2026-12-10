@@ -78,3 +78,28 @@ test('htmlToText and extractTitle stay fast on a page made of unclosed tags', ()
   assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
   assert.equal(htmlToText('<p>a <b>b</b></p><script>x</script><style>never closed'), 'a b');
 });
+
+test('npm run searxng: the settings file, the address and the docker arguments', async () => {
+  const sx = await import('../scripts/searxng.ts');
+  const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const y = sx.settingsYaml('abc123');
+  assert.match(y, /^use_default_settings: true$/m);
+  assert.match(y, /secret_key: "abc123"/);
+  assert.match(y, /limiter: false/);
+  assert.match(y, /formats:\n {4}- html\n {4}- json/); // the app reads JSON
+  const dir = mkdtempSync(join(tmpdir(), 'woa-test-sx-'));
+  assert.equal(sx.ensureSettings(join(dir, 'searxng')), true);
+  const first = readFileSync(join(dir, 'searxng', 'settings.yml'), 'utf8');
+  assert.match(first, /secret_key: "[0-9a-f]{64}"/);
+  writeFileSync(join(dir, 'searxng', 'settings.yml'), 'mine\n');
+  assert.equal(sx.ensureSettings(join(dir, 'searxng')), false); // never overwritten
+  assert.equal(readFileSync(join(dir, 'searxng', 'settings.yml'), 'utf8'), 'mine\n');
+  rmSync(dir, { recursive: true, force: true });
+  assert.deepEqual(sx.publishTarget('http://127.0.0.1:8899'), { host: '127.0.0.1', port: 8899 });
+  assert.deepEqual(sx.publishTarget('http://localhost:8898/'), { host: '127.0.0.1', port: 8898 });
+  for (const bad of ['http://0.0.0.0:8899', 'http://192.168.1.5:8899', 'https://127.0.0.1:8899', 'nope']) assert.equal(sx.publishTarget(bad), null, bad);
+  // published on this computer only, never on every interface
+  assert.deepEqual(sx.runArgs('woa-searxng', { host: '127.0.0.1', port: 8899 }, '/p/searxng'), ['run', '-d', '--name', 'woa-searxng', '--restart', 'no', '-p', '127.0.0.1:8899:8080', '-v', '/p/searxng:/etc/searxng', 'searxng/searxng:latest']);
+});
