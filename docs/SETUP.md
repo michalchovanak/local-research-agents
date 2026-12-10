@@ -1,6 +1,6 @@
 # Setup
 
-Everything beyond the [quick start](../README.md#try-it-in-a-minute): requirements, choosing a model, the macOS app,
+Everything beyond the [quick start](../README.md#quick-start): requirements, choosing a model, the macOS app,
 search, cloud models and the configuration file.
 
 - [Requirements](#requirements)

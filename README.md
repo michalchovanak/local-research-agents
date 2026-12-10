@@ -29,37 +29,31 @@ quite ask. This one involves you more instead:
 If you are away, nothing waits for long: the team writes down the assumption it made and lists it
 in the report.
 
-## Try it in a minute
+## Quick start
 
-You need [Node 24](https://nodejs.org) or newer. Nothing to install, nothing to build. Mock mode
-fakes the model and the web, so you can look around first:
+You need [Node 24](https://nodejs.org) or newer and [LM Studio](https://lmstudio.ai). There is
+nothing else to install and nothing to build.
 
-```bash
-git clone https://github.com/michalchovanak/local-research-agents.git
-```
+1. Get the project:
 
-```bash
-cd local-research-agents
-```
+   ```bash
+   git clone https://github.com/michalchovanak/local-research-agents.git
+   ```
 
-```bash
-npm run mock
-```
+   ```bash
+   cd local-research-agents
+   ```
 
-Open http://localhost:4317, type a task and press **Start**.
-
-## Run it with a real model
-
-1. Install [LM Studio](https://lmstudio.ai) and start its local server.
-2. Start the app:
+2. Start LM Studio's local server.
+3. Start the tool:
 
    ```bash
    npm start
    ```
 
-3. Open http://localhost:4317. Under **Settings > Model**, pick a model. On a fresh install the app
-   suggests one that fits your Mac's memory.
-4. Go to **New research**, type your task and press **Start**.
+4. Open http://localhost:4317. Under **Settings > Model**, pick a model. On a fresh install the
+   tool suggests one that fits your Mac's memory and can download it for you.
+5. Go to **New research**, type your task, add your context and press **Start**.
 
 A thorough run takes from 40 to 90 minutes on an M5 Pro with 64 GB. Start it, answer its
 questions and do something else.
