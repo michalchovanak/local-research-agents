@@ -1,0 +1,110 @@
+# Using the app
+
+- [Starting a run](#starting-a-run)
+- [Working with the team](#working-with-the-team)
+- [What a run leaves behind](#what-a-run-leaves-behind)
+- [How a run works](#how-a-run-works)
+- [The Settings page](#the-settings-page)
+- [Your notes on a report](#your-notes-on-a-report)
+
+## Starting a run
+
+The **New research** form holds only what you decide for one run:
+
+- **The task**: what you want to find out.
+- **Your context**: what the team cannot know, such as budget, region, team size or the tools you
+  already use. The team treats it as fact and marks it in the report as coming from you.
+- **Focus**: for each of six angles (what others do, studies and reports, new tools and technology,
+  where it is heading, costs and prices, legal and risks) you can ask the team to go deeper or to
+  keep it brief. The choice is remembered for the next run.
+- **Depth**, and under **Advanced** the number of rounds, the minutes and how long the team waits
+  for your answers.
+
+## Working with the team
+
+- **At the start:** the editor may ask a few questions whose answers would change the result, each
+  with the reason it matters and suggested answers you can pick with one click.
+- **If you are away:** nothing waits for you for long. The team writes down the assumption it made
+  instead, and the report lists every assumption so you can see what to correct.
+- **During the run:** open any note and mark it as wrong, important or worth following up. The
+  editor decides what that changes, and it can send the team into another round.
+- **Questions about public facts:** the scouts look those up themselves. If one reaches your desk
+  anyway, it says that the team searched and could not find it.
+- **After the run:** continue a finished report with new instructions instead of starting over.
+
+**Your desk** is the one place for the team's questions, your answers, the assumptions it made and
+everything you told it.
+
+## What a run leaves behind
+
+- **A cited report.** Every claim points to a numbered source, and a "What we could not find out"
+  section says where the team came up empty.
+- **The drawer.** Every note the scouts saved, with its source, a quote and the skeptic's verdict
+  (keep, weak or reject). You can check any sentence of the report against the note behind it.
+- **A work log.** Round by round: who searched for what, which pages were read, what was kept and why.
+- **The office.** A live pixel-art view of the team. Agents walk to the drawer, wait for each
+  other, and get bored when they have nothing to do. Any finished run can be replayed.
+
+Each run is one folder in `runs/<id>/` with its events, notes and report.
+
+## How a run works
+
+1. The editor splits your task into questions across six angles: practice, research, technology,
+   forecast, economics and risks.
+2. The scouts search, read pages and save notes. Each note needs a source and a quote. After its
+   questions each scout may ask up to two follow-up questions about something one of its own notes
+   revealed, and researches them in the same round.
+3. The skeptic checks every note: is it on topic, is it a duplicate, can the claim be checked?
+4. The editor outlines and writes the report section by section, citing only notes from the drawer.
+   Sentences that repeat an earlier section are removed. Then the skeptic looks for good notes the
+   draft left out (a new fact, a contradiction) and the editor works up to three of them in.
+5. The reader lists terms a newcomer would not understand; they are explained at the end.
+6. The judge scores the report from 0 to 10 and lists what is missing. Below 8, the next round goes
+   after the gaps. A gap the team fails to close twice is given up and listed in the report.
+
+If web search is blocked and almost every query comes back empty, the run stops and says so
+instead of writing a report from nothing.
+
+All roles take turns on one model, so a single local model is enough. The details are in
+[PROTOCOL.md](PROTOCOL.md).
+
+## The Settings page
+
+Open **Settings** in the sidebar. The sidebar itself only shows status (the model and the search
+engine). The page has four sections:
+
+- **Model**: where the model runs (this computer, OpenAI, Gemini or Claude) and which model. On
+  this computer: LM Studio or Splash, the model to load, Connect and Disconnect, and the model
+  recommended for your Mac. In the cloud: add, replace or remove your API key and choose a model.
+- **Search**: the engine (SearXNG or DuckDuckGo) and whether arXiv, OpenAlex and Hacker News are
+  searched too.
+- **Team**: the names of the six agents, your name, and how long the team waits for your answers.
+- **Research steps**: follow-up questions (0 to 2), the look for unused findings, and scouts
+  working in parallel.
+
+Changes are saved as you make them. Where they are stored and what can only be set in a file is in
+[SETUP.md](SETUP.md#configuration-file).
+
+## Your notes on a report
+
+Open a report from the library and select some text: **Highlight** marks it, **Add note** marks it
+and opens a note field. Click a highlight to change its note or colour or to remove it. The small
+note button next to a section heading writes a note on the whole section, and **My notes** in the
+toolbar opens a list of everything you added (click an entry to jump to it), with a field for the
+report as a whole. Everything is saved as you type.
+
+These are your notes: they never change the report or the research (not to be mixed up with the
+source notes the scouts save, `n001` and so on, which open from the citations).
+
+Where the files live, next to the report in `runs/<id>/`:
+
+- `annotations.json`: what the app reads back. It anchors each highlight by its text, not by
+  position, so it finds its place again when the report is written again. A highlight whose text
+  is gone stays in the list under "Not found in this version".
+- `notes.md`: a readable Markdown file of your notes by section, rewritten on every change.
+
+Two downloads in the toolbar (**Export notes**): **Download my notes (.md)** is `notes.md`;
+**Download report with my notes (.md)** is the report with `==highlights==` (the common Markdown
+highlight extension) and your notes inserted after their paragraphs as quotes starting with
+"Note:". Printing a report prints the highlights; the My notes list has a switch to print your
+notes with them. Deleting a report deletes its notes.
