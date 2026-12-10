@@ -302,6 +302,8 @@ export function createLlmProvider(model: string): Provider {
     query: string;
     /** set during a lead follow-up */
     lead?: RoundLead;
+    /** model requests that failed in a row while reading pages */
+    modelFailures: number;
   }
 
   interface RoundLead extends Lead {
@@ -512,7 +514,16 @@ export function createLlmProvider(model: string): Provider {
       const got = page as FetchedPage;
       const landed = normalizeUrl(got.url);
       if (landed) fetchedUrls.add(landed);
-      const r = await noteFromPage(ctx, st, q, query, got);
+      let r: PageOutcome;
+      try {
+        r = await noteFromPage(ctx, st, q, query, got);
+      } catch (e) {
+        // one failed model request (a timeout, an HTTP error) costs this page, not the whole run
+        // (twice in a row means the model server is in trouble: then the run stops with the real error, as before)
+        if (e instanceof RunAbort || ctx.signal?.aborted || ++st.modelFailures >= 2) throw e;
+        r = { reason: `the model request failed: ${(e as Error).message.slice(0, 120)}` };
+      }
+      if (r.noteId || !/^the model request failed/.test(r.reason ?? '')) st.modelFailures = 0;
       if (r.noteId) stats.saved.push(r.noteId);
       else {
         stats.noNote++;
@@ -674,7 +685,7 @@ export function createLlmProvider(model: string): Provider {
     },
 
     async scout(ctx, agent, questions, opts) {
-      const st: ScoutState = { agent, questions, domains: domainsOf(ctx, agent), query: '' };
+      const st: ScoutState = { agent, questions, domains: domainsOf(ctx, agent), query: '', modelFailures: 0 };
       const cfg = harvestConfig();
       let noNote = 0;
       let failed = 0;

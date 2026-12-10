@@ -28,11 +28,12 @@ find_node() {
     [ -n "$c" ] && node_ok "$c" && { echo "$c"; return 0; }
   done
   # version managers: newest installed version first
-  for c in $(ls -d "$HOME"/.nvm/versions/node/*/bin/node \
-                   "$HOME"/.local/share/fnm/node-versions/*/installation/bin/node \
-                   "$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin/node 2>/dev/null | sort -rV); do
+  # (read line by line: the fnm folder has a space in its path)
+  while IFS= read -r c; do
     node_ok "$c" && { echo "$c"; return 0; }
-  done
+  done < <(ls -d "$HOME"/.nvm/versions/node/*/bin/node \
+                 "$HOME"/.local/share/fnm/node-versions/*/installation/bin/node \
+                 "$HOME/Library/Application Support/fnm/node-versions"/*/installation/bin/node 2>/dev/null | sort -rV)
   # last resort: ask a login shell (reads the user's profile)
   c="$("${SHELL:-/bin/zsh}" -lic 'command -v node' 2>/dev/null | tail -n 1)"
   [ -n "$c" ] && node_ok "$c" && { echo "$c"; return 0; }

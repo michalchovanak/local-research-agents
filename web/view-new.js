@@ -8,6 +8,7 @@ let form = null; // live references to form controls, survives re-renders of the
 let message = '';
 let starting = false;
 let onStarted = () => {};
+let recentDrawn = '';
 
 export function initNew(el, { started }) {
   root = el;
@@ -291,7 +292,8 @@ function update() {
     form.rec.replaceChildren(...(card ? [card] : []));
     if (idx >= 0) { const bs = form.rec.querySelectorAll('button'); (bs[idx] || bs[0] || form.h1).focus(); }
   }
-  renderRecent();
+  const recentKey = JSON.stringify([store.runs, store.runsLoaded, store.runsError]);
+  if (recentKey !== recentDrawn || !form.recent.firstChild) { recentDrawn = recentKey; renderRecent(); } // not on every notify: a rebuild drops the keyboard focus
 }
 
 /** The one quiet line above Start: which model this run uses and where it runs. */

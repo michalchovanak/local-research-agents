@@ -191,4 +191,3 @@ export function getKeyStore(): KeyStore {
   if (process.env.NODE_TEST_CONTEXT && !process.env.WOA_KEYS_FILE && !process.env.WOA_KEYSTORE) return (store = new MemoryKeyStore());
   return (store = new DefaultKeyStore());
 }
-export const keysFileExists = (): boolean => existsSync(keysFile());

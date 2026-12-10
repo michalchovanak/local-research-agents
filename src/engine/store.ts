@@ -435,7 +435,10 @@ export function setVerdict(h: RunHandle, noteId: string, verdict: Verdict, reaso
 // ---- report ----
 
 export function writeReport(h: RunHandle, text: string): { version: number; chars: number } {
-  writeFileSync(join(h.dir, 'report.md'), text);
+  // through a temporary file, so a crash while writing never leaves half a report (the earlier version stays)
+  const path = join(h.dir, 'report.md');
+  writeFileSync(path + '.tmp', text);
+  renameSync(path + '.tmp', path);
   h.reportVersion++;
   h.run.title = titleOfReport(text);
   h.run.reportChars = text.length;

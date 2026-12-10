@@ -95,9 +95,6 @@ export const lmsServerStartedByUs = (): boolean => serverStartedByUs;
 export function markLmsServerStartedByUs(v = true): void {
   serverStartedByUs = v;
 }
-export function markModelLoadedByUs(key: string): void {
-  loadedByUs.add(key);
-}
 export function forgetModelLoadedByUs(key: string): void {
   loadedByUs.delete(key);
 }

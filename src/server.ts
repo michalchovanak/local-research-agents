@@ -342,15 +342,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       if (sub === 'cancel') return sendJson(res, 200, cancelDownload());
       if (!localServerManaged()) return fail(res, 409, noControlMessage(localServer()));
       if (activeRun()) return fail(res, 409, 'a run is active; wait for it to finish before downloading a model');
-      let body: Record<string, unknown> = {};
-      try {
-        const text = await readBody(req, 10_000);
-        const parsed = text.trim() ? JSON.parse(text) : {};
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
-        body = parsed as Record<string, unknown>;
-      } catch {
-        return fail(res, 400, 'request body must be a JSON object');
-      }
+      const body = await jsonBody(req, res, 10_000);
+      if (!body) return;
       return sendJson(res, 202, startDownload(body.id));
     } catch (e) {
       if (e instanceof DownloadError) return fail(res, e.status, e.message);
@@ -369,15 +362,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         if (!localServerManaged()) return fail(res, 409, noControlMessage(localServer()));
       }
       if (parts[1] === 'load') {
-        let body: Record<string, unknown> = {};
-        try {
-          const text = await readBody(req);
-          const parsed = text.trim() ? JSON.parse(text) : {};
-          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('not an object');
-          body = parsed as Record<string, unknown>;
-        } catch {
-          return fail(res, 400, 'request body must be a JSON object');
-        }
+        const body = await jsonBody(req, res);
+        if (!body) return;
+        if (activeRun()) return fail(res, 409, 'a run is active; stop it before loading another model');
         return sendJson(res, 200, await loadModel(body.model, body.contextLength));
       }
       if (parts[1] === 'unload') {
@@ -627,7 +614,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   }
   if (sub === 'stream' && parts.length === 3) {
     const header = req.headers['last-event-id'];
-    const since = clampNum(url.searchParams.get('since') ?? (Array.isArray(header) ? header[0] : header), 0, 0, Number.MAX_SAFE_INTEGER);
+    // the header first: the browser sends it when it reconnects by itself (to the same URL, whose `since` is then out of date)
+    const since = clampNum((Array.isArray(header) ? header[0] : header) ?? url.searchParams.get('since'), 0, 0, Number.MAX_SAFE_INTEGER);
     return openStream(req, res, id, since);
   }
   if (sub === 'notes' && parts.length === 3) {
@@ -722,6 +710,10 @@ export function createServer(): http.Server {
   return http.createServer((req, res) => {
     (async () => {
       const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+      // Every request: only under this computer's own name (a page on another site that resolves its name to 127.0.0.1
+      // must not read reports), and nothing but a read from another site's page (it must not start, stop or change anything).
+      if (!localHost(req)) return fail(res, 403, 'this server only answers on localhost');
+      if (req.method !== 'GET' && req.method !== 'HEAD' && !sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
       if (url.pathname === '/api' || url.pathname.startsWith('/api/')) return handleApi(req, res, url);
       if (req.method !== 'GET' && req.method !== 'HEAD') return plain(res, 405, 'method not allowed');
       return serveStatic(url.pathname, res);

@@ -5,7 +5,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { extractJson } from './json.ts';
-import { cloudChat } from './cloud.ts';
+import { cloudChat, parseOpenAi } from './cloud.ts';
 import { localBaseUrl } from './local-server.ts';
 
 export interface ToolCall {
@@ -187,25 +187,9 @@ export async function chat(o: {
     throw new Error(`LLM server answered HTTP ${r.status}: ${r.text.slice(0, 300)}`);
   }
   const ms = Date.now() - t0;
-  let j: { choices?: { message?: { content?: unknown; tool_calls?: unknown[] } }[]; usage?: { prompt_tokens?: unknown; completion_tokens?: unknown } };
-  try {
-    j = JSON.parse(r.text);
-  } catch {
-    throw new Error(`LLM server returned invalid JSON: ${r.text.slice(0, 200)}`);
-  }
-  const msg = j.choices?.[0]?.message;
-  if (!msg) throw new Error(`LLM server returned no message: ${r.text.slice(0, 200)}`);
-  let content = typeof msg.content === 'string' ? msg.content : '';
-  content = content.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
-  const toolCalls: ToolCall[] = [];
-  for (const [i, tc] of (msg.tool_calls ?? []).entries()) {
-    const t = tc as { id?: unknown; function?: { name?: unknown; arguments?: unknown } };
-    const name = typeof t.function?.name === 'string' ? t.function.name : '';
-    if (!name) continue;
-    toolCalls.push({ id: typeof t.id === 'string' && t.id ? t.id : `call_${i}`, name, args: parseArgs(t.function?.arguments) });
-  }
-  const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined);
-  const usage: Usage = { model: o.model, promptTokens: num(j.usage?.prompt_tokens), completionTokens: num(j.usage?.completion_tokens), ms, concurrent: flight.peak };
+  // the same parser as the cloud providers: it also drops tool calls cut off by the token cap (finish_reason "length")
+  const p = parseOpenAi(r.text, 'LLM server');
+  const usage: Usage = { model: o.model, promptTokens: p.promptTokens, completionTokens: p.completionTokens, ms, concurrent: flight.peak };
   o.onUsage?.(usage);
-  return { content, toolCalls, usage };
+  return { content: p.content, toolCalls: p.toolCalls, usage, finishReason: p.finishReason };
 }

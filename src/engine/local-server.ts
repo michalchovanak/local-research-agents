@@ -39,7 +39,6 @@ export function parseLocalServer(raw: string | undefined | null): LocalServer {
   return isLocalServer(v) ? v : 'lmstudio';
 }
 export const localServer = (env: NodeJS.ProcessEnv = process.env): LocalServer => parseLocalServer(env.WOA_LOCAL_SERVER);
-export const localServerLabel = (env: NodeJS.ProcessEnv = process.env): string => LOCAL_SERVER_LABEL[localServer(env)];
 /** True when the app controls the selected server itself (LM Studio); false when it only talks to it. */
 export const localServerManaged = (env: NodeJS.ProcessEnv = process.env): boolean => LOCAL_SERVER_DEFS[localServer(env)].managed;
 
@@ -79,16 +78,6 @@ export function normalizeBaseUrl(input: string): string | null {
   return `${u.protocol}//${u.host}${path || '/v1'}`;
 }
 
-/** True when the address is this computer (so nothing leaves it). */
-export function isLoopbackUrl(url: string): boolean {
-  try {
-    const h = new URL(url).hostname.replace(/^\[|\]$/g, '').toLowerCase();
-    return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127\./.test(h);
-  } catch {
-    return false;
-  }
-}
-
 /** Shown when a connected server does not answer. */
 export function notRunningMessage(server: LocalServer): string {
   const d = LOCAL_SERVER_DEFS[server];
@@ -101,7 +90,3 @@ export function noControlMessage(server: LocalServer): string {
   if (server === 'splash') return `Splash loads its model when you start it: ${SPLASH_START_COMMAND}`;
   return `${LOCAL_SERVER_DEFS[server].label} is not controlled by this app: it loads and unloads its models itself. Choose the model in Settings.`;
 }
-/** Shown when Splash does not answer. */
-export const SPLASH_NOT_RUNNING = notRunningMessage('splash');
-/** Shown by the load, unload and download routes when Splash is selected. */
-export const SPLASH_NO_CONTROL = noControlMessage('splash');

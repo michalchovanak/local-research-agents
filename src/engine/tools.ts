@@ -125,7 +125,7 @@ export function decodeEntities(s: string): string {
 }
 
 export function extractTitle(html: string): string {
-  const m = /<title\b[^>]*>([\s\S]*?)<\/title>/i.exec(html);
+  const m = /<title\b[^>]*>([^<]*)<\/title>/i.exec(html);
   return m ? decodeEntities(m[1]).replace(/\s+/g, ' ').trim() : '';
 }
 
@@ -133,14 +133,15 @@ export function htmlToText(html: string): string {
   let s = String(html);
   s = s.replace(/<!--[\s\S]*?-->/g, ' ');
   for (const tag of ['script', 'style', 'noscript', 'svg', 'template', 'head', 'iframe', 'object']) {
-    s = s.replace(new RegExp(`<${tag}\\b[\\s\\S]*?</${tag}\\s*>`, 'gi'), ' ');
+    // `|$`: an element that is never closed is dropped to the end, in one pass (without it every unclosed tag rescans the page)
+    s = s.replace(new RegExp(`<${tag}\\b[\\s\\S]*?(?:</${tag}\\s*>|$)`, 'gi'), ' ');
   }
   s = s.replace(/<br\s*\/?>/gi, '\n');
   s = s.replace(/<h[1-6]\b[^>]*>/gi, '\n\n');
   s = s.replace(/<li\b[^>]*>/gi, '\n- ');
   s = s.replace(/<\/(p|div|h[1-6]|ul|ol|tr|table|section|article|header|footer|main|nav|aside|blockquote|pre|form|figure|figcaption|dd|dt|dl)\s*>/gi, '\n');
   s = s.replace(/<\/t[dh]\s*>/gi, ' ');
-  s = s.replace(/<[^>]*>/g, '');
+  s = s.replace(/<[^<>]*>/g, '');
   s = decodeEntities(s);
   s = s.replace(/[ \t\f\v ​]+/g, ' ');
   s = s

@@ -296,7 +296,7 @@ code { font-family: var(--mono); font-size: 0.92em; }
 .status-row--busy .dot { box-shadow: 0 0 0 3px var(--blue-bg); }
 .status-row--none .dot { background: transparent; box-shadow: inset 0 0 0 1.5px var(--text-faint); }
 .status-act { justify-self: start; margin: 0 var(--pad) 8px 34px; }
-.status-error { margin: 4px 0 0; padding: 8px var(--pad); border-radius: calc(var(--r-panel) - var(--pad)); background: var(--red-bg); color: var(--red-ink); font-size: var(--fs-caption); }
+.status-error { margin: 4px 0 0; padding: 8px 10px; border-radius: calc(var(--r-panel) - 10px); background: var(--red-bg); color: var(--red-ink); font-size: var(--fs-caption); }
 .quit {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-h-sm); margin-top: auto; padding: 0 12px 0 10px; border: 0; border-radius: var(--r-full);
   background: transparent; color: var(--text-secondary); font: 500 var(--fs-caption) / 1 var(--font); transition: background var(--t-fast) var(--ease), color var(--t-fast);

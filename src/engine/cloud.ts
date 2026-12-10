@@ -109,7 +109,7 @@ function openAiBody(o: { model: string; messages: ChatMessage[]; tools?: ToolDef
   return body;
 }
 
-function parseOpenAi(text: string, label: string): { content: string; toolCalls: ToolCall[]; finishReason: ChatResult['finishReason']; promptTokens?: number; completionTokens?: number } {
+export function parseOpenAi(text: string, label: string): { content: string; toolCalls: ToolCall[]; finishReason: ChatResult['finishReason']; promptTokens?: number; completionTokens?: number } {
   let j: {
     choices?: { finish_reason?: unknown; message?: { content?: unknown; refusal?: unknown; tool_calls?: unknown[] } }[];
     usage?: { prompt_tokens?: unknown; completion_tokens?: unknown };

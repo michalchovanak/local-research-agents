@@ -71,3 +71,10 @@ test('note serialisation round-trips', () => {
   assert.deepEqual(parseNote(serializeNote(old)), old); // notes without the new fields still round-trip
   assert.deepEqual(parseNote('# T\n- id: n001\n- url: u\n- by: scout-a\n- round: 1\n\nbody').lens, null); // files written before lenses
 });
+
+test('htmlToText and extractTitle stay fast on a page made of unclosed tags', () => {
+  const t0 = Date.now();
+  for (const page of ['<svg>'.repeat(200_000), 'x<'.repeat(500_000), '<title>'.repeat(100_000)]) { htmlToText(page); extractTitle(page); }
+  assert.ok(Date.now() - t0 < 2000, `took ${Date.now() - t0} ms`);
+  assert.equal(htmlToText('<p>a <b>b</b></p><script>x</script><style>never closed'), 'a b');
+});

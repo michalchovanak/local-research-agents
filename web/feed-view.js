@@ -543,6 +543,7 @@ export function createFeed(o) {
     const top = [];
     const roundEls = [];
     let rendered = 0;
+    const live = new Set(); // the steps drawn in this pass
     for (let ri = 0; ri < rounds.length; ri++) {
       const r = rounds[ri];
       let list = shown.get(r);
@@ -573,14 +574,13 @@ export function createFeed(o) {
         if (!n) { n = { el: h('li', 'step'), sig: '' }; stepNodes.set(s.id, n); }
         if (n.sig !== sig) { n.sig = sig; buildStep(s, { node: n.el, running, hasLater, reason }); }
         nodes.push(n.el);
+        live.add(s.id);
         rendered++;
       }
       sync(rn.ol, nodes);
       roundEls.push(rn.sec);
     }
     // forget what is no longer shown
-    const live = new Set();
-    for (const r of rounds) for (const s of r.steps) live.add(s.id);
     for (const id of stepNodes.keys()) if (!live.has(id)) stepNodes.delete(id);
 
     if (total > STEP_CAP) { moreNote.textContent = `Showing the latest ${STEP_CAP} of ${total} steps.`; top.push(moreNote); }

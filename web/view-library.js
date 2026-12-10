@@ -26,7 +26,14 @@ const matchesStatus = (r) => matches(r, statusFilter);
 
 export function initLibrary(el) {
   root = el;
-  subscribe(() => { if (!root.hidden) update(); });
+  // redraw only when what the table shows has changed: the store notifies every few
+  // seconds, and rebuilding the table each time takes the keyboard focus away from the row the person is on
+  let drawn = '';
+  subscribe(() => {
+    if (root.hidden) return;
+    const key = JSON.stringify([store.runs, store.runsLoaded, store.runsError]);
+    if (key !== drawn) { drawn = key; update(); }
+  });
 }
 
 export function showLibrary() {

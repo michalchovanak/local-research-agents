@@ -106,11 +106,6 @@ test('an address as typed: scheme and /v1 are filled in, anything that is not a 
   assert.equal(ls.normalizeBaseUrl('https://box.lan/openai/v1'), 'https://box.lan/openai/v1');
   assert.equal(ls.normalizeBaseUrl('http://[::1]:8080'), 'http://[::1]:8080/v1');
   for (const bad of ['', 'ftp://x/v1', 'file:///etc/passwd', 'http://user:pw@host/v1', 'http://host/v1?key=1', 'http://host/v1#a', 'http://a b/v1', 'javascript:alert(1)', 'x'.repeat(400)]) assert.equal(ls.normalizeBaseUrl(bad), null, bad);
-  assert.equal(ls.isLoopbackUrl('http://localhost:11434/v1'), true);
-  assert.equal(ls.isLoopbackUrl('http://127.0.0.1:8080/v1'), true);
-  assert.equal(ls.isLoopbackUrl('http://[::1]:8080/v1'), true);
-  assert.equal(ls.isLoopbackUrl('http://192.168.1.20:11434/v1'), false);
-  assert.equal(ls.isLoopbackUrl('https://localhost.evil.example/v1'), false);
 });
 
 test('settings: the address and the model are written to the file, cleaned up, and removed when emptied', async () => {
@@ -213,4 +208,23 @@ test('load, unload and download answer 409 for a connected server and never call
   }
   assert.deepEqual(lmsCalls, []);
   await reset();
+});
+
+test('every route refuses a foreign host name, and anything but a read from another site', async () => {
+  const raw = (path: string, method: string, headers: Record<string, string>) =>
+    new Promise<number>((resolve, reject) => {
+      const u = new URL(base + path);
+      const req = http.request({ host: u.hostname, port: u.port, path, method, headers }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+      req.on('error', reject);
+      req.end(method === 'POST' ? '{"task":"x","mock":true}' : undefined);
+    });
+  const host = new URL(base).host;
+  // a page on another site whose name resolves to 127.0.0.1 (DNS rebinding) reads nothing
+  for (const path of ['/api/runs', '/api/config', '/']) assert.equal(await raw(path, 'GET', { host: 'evil.example:4317' }), 403, path);
+  // a page on another site cannot start or stop a run, or load a model
+  for (const path of ['/api/runs', '/api/runs/x/stop', '/api/model/load', '/api/model/unload']) {
+    assert.equal(await raw(path, 'POST', { host, origin: 'https://evil.example' }), 403, path);
+    assert.equal(await raw(path, 'POST', { host, 'sec-fetch-site': 'cross-site' }), 403, path);
+  }
+  assert.equal(await raw('/api/config', 'GET', { host }), 200);
 });

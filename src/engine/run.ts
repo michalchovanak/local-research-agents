@@ -274,7 +274,9 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     }
     ctx.checkpoint();
     ctx.move('skeptic', 'table');
-    const fresh = ctx.notes().filter((n) => ctx.roundNotes.includes(n.noteId));
+    // every note without a verdict, not only this round's: a round that was stopped or timed out leaves notes the
+    // continued run would otherwise never review (and never use, since only reviewed notes reach the report)
+    const fresh = ctx.notes().filter((n) => n.verdict === null);
     if (!fresh.length) {
       ctx.status('skeptic', 'Nothing new to review');
       ctx.say('skeptic', 'No new notes this round, nothing to review.');
