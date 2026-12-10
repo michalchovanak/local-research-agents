@@ -4,8 +4,13 @@
 # Most of the settings below can also be changed on the Settings page of the app. The page writes to this file (keeping your
 # comments and other lines) and shows a setting as locked when the same variable is set in the environment. Never put an API
 # key here. Applies from the next run (no restart): WOA_AGENT_NAMES, WOA_PARALLEL, WOA_FOLLOWUPS, WOA_MODERATOR, WOA_HUMAN_NAME,
-# WOA_INTAKE_WAIT, WOA_EXTRA_SOURCES. Needs a restart: WOA_SEARCH, WOA_SEARXNG_URL, WOA_SEARXNG_CONTAINER, WOA_MODEL, WOA_PROVIDER.
+# WOA_INTAKE_WAIT, WOA_EXTRA_SOURCES, WOA_LOCAL_SERVER. Needs a restart: WOA_SEARCH, WOA_SEARXNG_URL, WOA_SEARXNG_CONTAINER, WOA_MODEL, WOA_PROVIDER.
 # Without a woa.config nothing is loaded for you: you pick a model in the page.
+
+# Local model server: "lmstudio" (default) or "splash". Splash is started by you in Terminal (splash serve --model OWNER/REPO); the app
+# only talks to it, at http://localhost:8000/v1 or the port in SPLASH_PORT. WOA_LLM_URL, when set, wins over both addresses.
+# With Splash the model is whatever it serves, and WOA_MODEL is ignored. Applies from the next run.
+# WOA_LOCAL_SERVER=lmstudio
 
 # Model to load at startup (an LM Studio model key, see `lms ls`). The app unloads it again when you quit,
 # but only if the app itself loaded it (a model that was already loaded is left alone).
@@ -43,7 +48,7 @@ WOA_SEARXNG_URL=http://127.0.0.1:8899
 # WOA_HUMAN_NAME=You
 # WOA_INTAKE_WAIT=120
 
-# Cloud providers are optional. Local (LM Studio) is the default. The page can choose a provider and store its key; these only
+# Cloud providers are optional. Local (LM Studio or Splash) is the default. The page can choose a provider and store its key; these only
 # set the starting choice. Keys come from OPENAI_API_KEY, GEMINI_API_KEY (or GOOGLE_API_KEY) and ANTHROPIC_API_KEY in the environment,
 # not from this file. With a cloud provider your task, the pages the team reads and its notes are sent to that provider.
 # WOA_PROVIDER=local

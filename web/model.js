@@ -1,6 +1,6 @@
 // The model: where it runs, which one, and what state it is in. Shared by the sidebar (status, one-click Connect)
 // and the Settings page (the full controls). One place for the requests, so both always agree.
-import { api, store, notify, refreshModel, refreshConfig, refreshProviders, activeProvider, activeModel, providerInfo, providerLabel, isCloud } from './core.js';
+import { api, store, notify, refreshModel, refreshConfig, refreshProviders, activeProvider, activeModel, providerInfo, providerLabel, isCloud, localServerId } from './core.js';
 import { speedLine, SPEED_TITLE } from './state.js';
 
 const GIB = 1024 ** 3;
@@ -50,7 +50,13 @@ export function modelStatus() {
     return { tone: 'ok', name: providerLabel(ap) + ' · ' + model, sub: 'In the cloud, billed to your key', title: 'Your task, the pages the team reads and its notes are sent to ' + providerLabel(ap) + '.' };
   }
   if (store.modelError && !m) return { tone: 'warn', name: 'Unknown', sub: store.modelError };
-  if (!m) return { tone: 'none', name: cfg ? cfg.model || 'Unknown' : 'Checking…', sub: cfg && cfg.llmReachable === false ? 'Not reachable' : '' };
+  if (!m) return { tone: 'none', name: cfg ? cfg.model || 'Unknown' : 'Checking…', sub: cfg && cfg.llmReachable === false ? (cfg.localServer === 'splash' ? 'Splash is not running' : 'Not reachable') : '' };
+  if (m.server === 'splash') {
+    // Splash is started by the person in Terminal; the app only reports what it answers
+    if (!m.serverRunning) return { tone: 'warn', name: 'Splash', sub: 'Not running', title: 'Start it in Terminal with: splash serve --model <model>' };
+    if (!m.selected) return { tone: 'warn', name: 'Splash', sub: 'Running, but no model reported' };
+    return { tone: 'ok', name: m.selected, sub: ['Running on Splash', speed].filter(Boolean).join(' · '), title: speedTitle };
+  }
   if (busy) return { tone: 'busy', name: ui.pending === 'unload' ? 'Unloading…' : 'Loading…', sub: ui.pending ? 'This can take a minute' : 'Another load or unload is in progress' };
   if (sv && sv.managed && sv.model && sv.model.state === 'starting') return { tone: 'busy', name: 'Starting…', sub: sv.model.detail || '' };
   if (loaded.length) {

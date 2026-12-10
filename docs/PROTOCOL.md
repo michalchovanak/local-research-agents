@@ -44,7 +44,9 @@ runs/<runId>/notes.md       the same as a readable Markdown file, regenerated on
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `4317` | HTTP port |
-| `WOA_LLM_URL` | `http://localhost:1234/v1` | OpenAI-compatible base URL (LM Studio) |
+| `WOA_LOCAL_SERVER` | `lmstudio` | which local model server the `local` provider talks to: `lmstudio` or `splash` (see "Local model server: LM Studio or Splash"). Also an allowed `woa.config` key and a Settings page setting |
+| `SPLASH_PORT` | `8000` | port of Splash on `127.0.0.1`, read only when `WOA_LOCAL_SERVER=splash` (Splash's own variable; the app never sets it) |
+| `WOA_LLM_URL` | per server: `http://localhost:1234/v1` (LM Studio), `http://localhost:${SPLASH_PORT or 8000}/v1` (Splash) | OpenAI-compatible base URL of the local server; when set it wins over both defaults |
 | `WOA_MODEL` | unset | model id used when no model was loaded through the API (see `selected` under "Local model control"); never auto-detected from `/models` |
 | `WOA_LMS_BIN` | `~/.lmstudio/bin/lms`, else `lms` on PATH | path of the LM Studio CLI |
 | `WOA_SEARCH` | `ddg` | `ddg` (DuckDuckGo HTML) or `searxng` |
@@ -570,7 +572,7 @@ All JSON unless noted. Errors: `{ "error": "message" }` with a 4xx/5xx status.
 
 | Method & path | Body / query | Response |
 |---|---|---|
-| `GET /api/config` | | `{ llmUrl, model, search, mockForced, llmReachable }`; `search` is the provider in effect now (`ddg` or `searxng`) |
+| `GET /api/config` | | `{ llmUrl, localServer, model, search, mockForced, llmReachable }`; `localServer` is `lmstudio` or `splash`; `search` is the provider in effect now (`ddg` or `searxng`) |
 | `GET /api/providers` | | `{ active: { provider, model }, providers: [{ id, label, cloud, configured, source: "env"\|"store"\|null, hint, envVar, keyUrl, acknowledged }] }`; `hint` is `••••` plus the last 4 characters, never the key |
 | `PUT /api/providers/:id/key` | `{ key }` | `200` status of that provider. The key is checked against the provider's list-models endpoint first and stored only if accepted (`422` rejected, `502` provider unreachable, `409` key comes from the environment) |
 | `DELETE /api/providers/:id/key` | | `200` status; `409` for an environment key |
@@ -619,6 +621,7 @@ The Settings page reads and writes a few settings through `GET` / `PUT /api/sett
 | `WOA_HUMAN_NAME` | string, at most 40 characters, no quotes | the text (`You` removes the line) | next run |
 | `WOA_INTAKE_WAIT` | integer 0..600 | the number | next run |
 | `WOA_EXTRA_SOURCES` | boolean (`false` = `none`; `true` = all three, the line is removed) | `none` or removed | next run |
+| `WOA_LOCAL_SERVER` | `"lmstudio"` or `"splash"` | `splash`, or removed for `lmstudio` | next run |
 | `WOA_SEARCH` | `"searxng"` or `"ddg"` | the text | after a restart: the search engine is chosen once, when the app starts its services |
 
 - **Precedence is unchanged.** A variable set in the environment before the app started wins over the file. Such a setting
@@ -669,7 +672,7 @@ Lets the user free memory from the UI. The server drives the LM Studio CLI
 | `POST /api/model/unload` | | `ModelState`; unloads every loaded LLM; `409` while a run is active |
 
 ```json
-{ "lmsAvailable": true, "serverRunning": true, "busy": false,
+{ "server": "lmstudio", "lmsAvailable": true, "serverRunning": true, "busy": false,
   "selected": "qwen3.6-35b-a3b",
   "loaded":    [{ "key": "qwen3.6-35b-a3b", "sizeBytes": 22663387424 }],
   "available": [{ "key": "qwen3.6-35b-a3b", "name": "Qwen3.6 35B A3B UD", "sizeBytes": 22663387424 }] }
@@ -692,6 +695,27 @@ Lets the user free memory from the UI. The server drives the LM Studio CLI
 - If `lms` cannot be found, `lmsAvailable` is false, lists are empty, load/unload
   return `501`, and runs still work against whatever `WOA_LLM_URL` serves with
   `WOA_MODEL`.
+
+### Local model server: LM Studio or Splash
+
+`WOA_LOCAL_SERVER` (`lmstudio`, the default, or `splash`) decides which program answers the `local` provider. It is a normal
+setting: validated, shown as locked when the environment sets it, refused with `409` while a run is active, applied from the next run.
+The base URL is one function (`localBaseUrl()` in `src/engine/local-server.ts`, used by the chat client and the provider list):
+`WOA_LLM_URL` if set, else `http://localhost:1234/v1` for LM Studio, else `http://localhost:${SPLASH_PORT || 8000}/v1` for Splash.
+
+Splash is a CLI the person starts in a terminal (`splash serve --model OWNER/REPO[:VARIANT]`), one model per process, OpenAI-compatible
+under `/v1`, no key. The app only talks to it: it never starts, stops or configures Splash, and with Splash selected it never runs `lms`.
+
+- `GET /api/model` returns `{ "server": "splash", "lmsAvailable": false, "serverRunning", "busy": false, "selected", "loaded", "available": [] }`
+  built from `GET {base}/models`: `serverRunning` is whether it answered, `loaded` is the model(s) it reports (`sizeBytes` 0), `selected` is
+  the first of them. A saved `WOA_MODEL` that Splash does not serve is ignored.
+- `POST /api/model/load`, `POST /api/model/unload` and `POST /api/models/download` answer `409`
+  `Splash loads its model when you start it: splash serve --model <model>`. (`POST /api/models/download/cancel` is unchanged.)
+- `POST /api/runs` (and a continuation of a local run) starts whenever `/models` answers with a model, and uses the first one. Otherwise `409`:
+  "Splash is not running. Start it in Terminal with `splash serve --model <model>`." or, when it answers with no model,
+  "Splash is running but reports no model. Restart it with `splash serve --model <model>`."
+- The chat request is the same plain OpenAI-compatible body for both servers. `<think>...</think>` in the answer is removed as before.
+- Managed startup with Splash only probes and reports (`lmStudio` and `model` in `GET /api/services` describe the local server); nothing is started.
 
 ## Model recommendation and download (additive)
 
@@ -731,14 +755,14 @@ reported in the state and the server keeps working.
 Start (in the background; the HTTP server is already up and the page shows progress):
 
 1. Read `woa.config` (allowed keys only: `WOA_MODEL`, `WOA_SEARCH`, `WOA_SEARXNG_URL`, `WOA_SEARXNG_CONTAINER`,
-   `WOA_LLM_URL`, `WOA_LMS_BIN`; variables already in the environment win). `WOA_SEARXNG_URL` defaults to
+   `WOA_LLM_URL`, `WOA_LOCAL_SERVER`, `WOA_LMS_BIN`; variables already in the environment win). `WOA_SEARXNG_URL` defaults to
    `http://127.0.0.1:8899` in managed mode.
 2. Search: unless `WOA_SEARCH=ddg`, run `docker inspect -f {{.State.Running}} <container>`. Docker daemon down:
    `open -ga OrbStack` (else `Docker`) once and wait up to 30 s. Container stopped: `docker start <container>`.
    When it is running and answers HTTP (`/healthz`, up to 30 s) the search provider switches to `searxng`;
    in every other case (no docker, daemon down, container missing, no answer) it stays `ddg`. The container is
    never created and no image is pulled.
-3. LM Studio server: if `WOA_LLM_URL/models` does not answer, `lms server start` (recorded as started by us).
+3. LM Studio server: if `WOA_LLM_URL/models` does not answer, `lms server start` (recorded as started by us). With `WOA_LOCAL_SERVER=splash` this step only probes `/models` and reports it; nothing is started and `lms` is never run.
 4. Model: with `WOA_MODEL`: if already loaded it is left as is, otherwise the load of "Local model control"
    (`--context-length 32768 --gpu max --parallel 4`), recorded as loaded by us. Without `WOA_MODEL` nothing is loaded.
    Models loaded later through `POST /api/model/load` that were not loaded before also count as ours.

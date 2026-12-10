@@ -1,7 +1,7 @@
 // SETTINGS: one page for everything that is not decided per run. Four sections with anchors (#/settings/model, /search, /team, /steps).
 // Layout like System Settings: grouped inset lists, label (and one line of explanation) on the left, the control on the right.
 // Settings are saved as they change (PUT /api/settings). An API key is write-only: it goes to the server once and is never shown again.
-import { h, api, store, subscribe, notify, announce, icon, btn, refreshProviders, refreshConfig, refreshModel, refreshServices, refreshSettings, activeProvider, activeModel, providerInfo, providerLabel, isCloud } from './core.js';
+import { h, api, store, subscribe, notify, announce, icon, btn, refreshProviders, refreshConfig, refreshModel, refreshServices, refreshSettings, activeProvider, activeModel, providerInfo, providerLabel, isCloud, localServerId, SPLASH_COMMAND } from './core.js';
 import { ui, effectiveSource, changeSource, setActive, modelAction, loadCloudModels, modelStatus, searchStatus, modelName, fmtSize, defaultPick, runIsActive } from './model.js';
 import { fitOf, FIT_LABEL, betterPick, offerDownload, downloadRunning, refreshHardware, needsModel, recommendationCard, cardKey } from './recommend.js';
 
@@ -205,6 +205,7 @@ async function save(key, value) {
       timers[key] = setTimeout(() => { if (notes[key] && notes[key].tone === 'ok') { delete notes[key]; notify(); } }, 2500);
     }
     announce('Saved');
+    if (key === 'WOA_LOCAL_SERVER') { await Promise.all([refreshModel(), refreshConfig(), refreshServices()]); refreshHardware(); }
   } catch (e) {
     notes[key] = { tone: 'error', text: 'Not saved: ' + e.message };
     await refreshSettings();
@@ -248,10 +249,45 @@ function modelSection(off) {
   return sec;
 }
 
+const SERVER_OPTIONS = [['lmstudio', 'LM Studio'], ['splash', 'Splash']];
+
+/** The command the person runs in Terminal: selectable text with a Copy button. */
+function commandBox(text) {
+  const wrap = h('div', 'cmd-box');
+  wrap.append(h('code', 'cmd', text));
+  const b = btn('Copy', '', null, 'copy');
+  b.dataset.fid = 'copy-cmd';
+  b.addEventListener('click', async () => {
+    let ok = false;
+    try { await navigator.clipboard.writeText(text); ok = true; } catch { /* the text is selectable: copy it by hand */ }
+    b.querySelector('.btn-label').textContent = ok ? 'Copied' : 'Select and copy';
+    announce(ok ? 'Command copied' : 'Could not copy. Select the command and copy it by hand.');
+    setTimeout(() => { b.querySelector('.btn-label').textContent = 'Copy'; }, 3000);
+  });
+  wrap.append(b);
+  return wrap;
+}
+
+function splashRows(off, rows) {
+  const m = store.modelState;
+  const url = (store.config && store.config.llmUrl) || 'http://localhost:8000/v1';
+  rows.push(stateRow('Status', modelStatus()));
+  if (!m || !m.serverRunning) {
+    rows.push(row('Start Splash', 'Splash runs in a Terminal window, not in this app. Start it with this command, put the model you want in place of <model>, and leave the window open. The app only talks to it.', () => commandBox(SPLASH_COMMAND)));
+  } else {
+    rows.push(row('Model', 'Splash serves one model. To use another, stop Splash with Ctrl+C in its Terminal window and start it again with a different model.', null));
+  }
+  rows.push(row('Address', 'The app talks to Splash at ' + url + '. Set SPLASH_PORT if Splash uses another port.', null));
+}
+
 function localRows(off, rows) {
   const m = store.modelState;
   const running = runIsActive();
   const busy = !!ui.pending || !!(m && m.busy);
+  const ss = store.settings && store.settings.settings && store.settings.settings.WOA_LOCAL_SERVER;
+  const server = localServerId();
+  rows.push(row('Local model server', 'The program that runs the model on this computer. A change applies from the next run.', (l, d) => segmented(SERVER_OPTIONS, server, (v) => save('WOA_LOCAL_SERVER', v), { labelId: l, descId: d, fid: 'server', disabled: off || !ss || ss.locked }), { note: noteFor('WOA_LOCAL_SERVER', ss) }));
+  if (server === 'splash') { splashRows(off, rows); return; }
   rows.push(stateRow('Status', modelStatus()));
   if (!m || !m.lmsAvailable) {
     if (m) rows.push(row('LM Studio', 'The LM Studio command line tool (lms) was not found, so models cannot be loaded from here. Install LM Studio, or set WOA_LMS_BIN.'));
@@ -454,7 +490,7 @@ function stepsSection(S, off) {
 
 function signature() {
   return JSON.stringify([
-    store.settings, store.providers, modelStatus(), searchStatus(), store.modelState && [store.modelState.lmsAvailable, store.modelState.available, store.modelState.loaded, store.modelState.selected],
+    store.settings, store.providers, store.config && [store.config.llmUrl, store.config.localServer], modelStatus(), searchStatus(), store.modelState && [store.modelState.server, store.modelState.serverRunning, store.modelState.lmsAvailable, store.modelState.available, store.modelState.loaded, store.modelState.selected],
     store.providerModels, ui, notes, saving, keyBusy, section, runIsActive(), cardKey(), betterPick() && betterPick().id, downloadRunning(),
   ]);
 }

@@ -6,6 +6,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { extractJson } from './json.ts';
 import { cloudChat } from './cloud.ts';
+import { localBaseUrl } from './local-server.ts';
 
 export interface ToolCall {
   id: string;
@@ -47,7 +48,7 @@ export interface ChatResult {
 }
 
 export function llmUrl(): string {
-  return (process.env.WOA_LLM_URL || 'http://localhost:1234/v1').replace(/\/+$/, '');
+  return localBaseUrl();
 }
 
 export function httpText(
@@ -108,7 +109,7 @@ export function httpText(
   });
 }
 
-/** Quick probe of {WOA_LLM_URL}/models. */
+/** Quick probe of {local base URL}/models. */
 export async function probeModels(timeoutMs = 2000): Promise<{ reachable: boolean; models: string[] }> {
   try {
     const r = await httpText(llmUrl() + '/models', { timeoutMs });
@@ -149,7 +150,7 @@ export async function chat(o: {
   onUsage?: (u: Usage) => void;
   /** aborts the request; the signal's reason (a RunAbort) is thrown as it is */
   signal?: AbortSignal;
-  /** which provider answers: 'local' (default, the OpenAI-compatible server at WOA_LLM_URL) or a cloud provider id */
+  /** which provider answers: 'local' (default, the OpenAI-compatible local server: LM Studio or Splash) or a cloud provider id */
   provider?: string;
 }): Promise<ChatResult> {
   if (o.provider && o.provider !== 'local') return cloudChat({ ...o, provider: o.provider });

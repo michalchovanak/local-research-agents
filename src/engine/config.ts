@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { AgentDef } from './types.ts';
 
 /** Only these keys are read from the file; anything else is ignored. */
-export const CONFIG_KEYS = ['WOA_PROVIDER', 'WOA_MODEL', 'WOA_SEARCH', 'WOA_SEARXNG_URL', 'WOA_SEARXNG_CONTAINER', 'WOA_LLM_URL', 'WOA_LMS_BIN', 'WOA_AGENT_NAMES', 'WOA_PARALLEL', 'WOA_FOLLOWUPS', 'WOA_MODERATOR', 'WOA_INTAKE_WAIT', 'WOA_HUMAN_NAME', 'WOA_EXTRA_SOURCES'] as const;
+export const CONFIG_KEYS = ['WOA_PROVIDER', 'WOA_MODEL', 'WOA_SEARCH', 'WOA_SEARXNG_URL', 'WOA_SEARXNG_CONTAINER', 'WOA_LLM_URL', 'WOA_LOCAL_SERVER', 'WOA_LMS_BIN', 'WOA_AGENT_NAMES', 'WOA_PARALLEL', 'WOA_FOLLOWUPS', 'WOA_MODERATOR', 'WOA_INTAKE_WAIT', 'WOA_HUMAN_NAME', 'WOA_EXTRA_SOURCES'] as const;
 
 /** Parse KEY=VALUE lines. Supports `#` comment lines, blank lines, an optional `export `, and one pair of "..." or '...'. */
 export function parseConfig(text: string): Record<string, string> {

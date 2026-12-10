@@ -107,7 +107,7 @@ npm run mock
 
 Open http://localhost:4317, type a task and press Start.
 
-With a real model, start LM Studio's server (port 1234 by default), then:
+With a real model, start LM Studio's server (port 1234 by default) or [Splash](#local-model-server), then:
 
 ```bash
 npm start
@@ -207,6 +207,14 @@ next run, with no restart; the search engine applies after you restart the app, 
 as an environment variable outside the file is shown as locked, because the environment wins. Without a `woa.config` the page
 creates one the first time you change something. A key never goes into `woa.config`.
 
+### Local model server
+
+Under **Settings > Model > This computer**, choose **LM Studio** (the default) or **Splash**. With Splash you start it yourself in
+Terminal, for example `splash serve --model unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M`, and leave that window open. The app only talks to it
+(`http://localhost:8000/v1`, or the port in `SPLASH_PORT`): it never starts, stops or configures Splash, never calls `lms`, and has
+no load, unload or download buttons for it. Splash serves one model; a run uses the model Splash reports. The choice is saved as
+`WOA_LOCAL_SERVER=splash` in `woa.config` and applies from the next run. `WOA_LLM_URL`, when set, wins over both default addresses.
+
 What is only in the file or the environment (not on the page): `PORT`, `WOA_LLM_URL`, `WOA_LMS_BIN`, `WOA_MODEL` (model to load
 at startup), `WOA_SEARXNG_URL`, `WOA_SEARXNG_CONTAINER`, `WOA_PROVIDER` and the other `WOA_` tuning variables. For the app, put
 them in `woa.config`: copy `woa.config.example` and edit it. The most useful ones:
@@ -214,7 +222,8 @@ them in `woa.config`: copy `woa.config.example` and edit it. The most useful one
 | Variable | Default | Meaning | On the Settings page |
 |---|---|---|---|
 | `PORT` | `4317` | port of the local server | no |
-| `WOA_LLM_URL` | `http://localhost:1234/v1` | OpenAI-compatible server to use | no |
+| `WOA_LOCAL_SERVER` | `lmstudio` | `lmstudio` or `splash`: the local model server | Model (next run) |
+| `WOA_LLM_URL` | `http://localhost:1234/v1` (Splash: `http://localhost:8000/v1`) | OpenAI-compatible server to use; wins over both defaults | no |
 | `WOA_MODEL` | none | model to load at startup | no (the Model section loads one now) |
 | `WOA_SEARCH` | `ddg` | `ddg` or `searxng` | Search (after a restart) |
 | `WOA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra search sources, `none` = off | Search |

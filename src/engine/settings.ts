@@ -13,6 +13,7 @@ import { followupLimit } from './followups.ts';
 import { moderatorEnabled } from './moderator.ts';
 import { parallelism } from './parallel.ts';
 import { MAX_INTAKE_WAIT_SEC, humanName, intakeWaitDefault } from './human.ts';
+import { LOCAL_SERVERS, parseLocalServer } from './local-server.ts';
 import { EXTRA_SOURCES, enabledSources } from './sources.ts';
 import { AGENTS } from './types.ts';
 
@@ -47,6 +48,12 @@ function namesFromRaw(raw: string): Record<string, string> {
 }
 
 const DEFS: Def[] = [
+  {
+    key: 'WOA_LOCAL_SERVER', apply: 'next-run', default: 'lmstudio',
+    fromRaw: (raw) => parseLocalServer(raw),
+    check: (i) => (typeof i === 'string' && (LOCAL_SERVERS as readonly string[]).includes(i) ? { ok: true, value: i } : { ok: false, error: 'the local model server must be "lmstudio" or "splash"' }),
+    toRaw: (v) => (v === 'lmstudio' ? null : String(v)),
+  } satisfies Def<string> as Def,
   {
     key: 'WOA_FOLLOWUPS', apply: 'next-run', default: 2,
     fromRaw: (raw) => followupLimit({ WOA_FOLLOWUPS: raw }),

@@ -5,7 +5,8 @@ import { parallelism } from './engine/parallel.ts';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { probeModels, llmUrl } from './engine/llm.ts';
-import { LmsError, getModelState, loadModel, unloadModels } from './engine/lms.ts';
+import { LmsError, getModelState, loadModel, noModelMessage, unloadModels } from './engine/lms.ts';
+import { SPLASH_NO_CONTROL, localServer } from './engine/local-server.ts';
 import { startRun } from './engine/run.ts';
 import { KeyChangeError, PROVIDER_IDS, ProviderError, acknowledge, getActive, isCloud, isProviderId, listModels, providerStatus, readSettings, removeKey, saveKey, scrub, setActive } from './engine/providers.ts';
 import type { ProviderId } from './engine/providers.ts';
@@ -284,11 +285,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     const act = getActive();
     if (act.provider !== 'local') {
       // a cloud provider is active: nothing is asked of LM Studio
-      return sendJson(res, 200, { llmUrl: llmUrl(), model: act.model, provider: act.provider, search: searchProvider(), mockForced: process.env.WOA_MOCK === '1', llmReachable: null, parallel: parallelism() });
+      return sendJson(res, 200, { llmUrl: llmUrl(), localServer: localServer(), model: act.model, provider: act.provider, search: searchProvider(), mockForced: process.env.WOA_MOCK === '1', llmReachable: null, parallel: parallelism() });
     }
     const [probe, ms] = await Promise.all([probeModels(2000), getModelState()]);
     return sendJson(res, 200, {
       llmUrl: llmUrl(),
+      localServer: localServer(),
       model: ms.selected,
       provider: 'local',
       search: searchProvider(),
@@ -337,6 +339,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     if (!sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
     try {
       if (sub === 'cancel') return sendJson(res, 200, cancelDownload());
+      if (localServer() === 'splash') return fail(res, 409, SPLASH_NO_CONTROL);
       if (activeRun()) return fail(res, 409, 'a run is active; wait for it to finish before downloading a model');
       let body: Record<string, unknown> = {};
       try {
@@ -361,6 +364,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         return sendJson(res, 200, await getModelState());
       }
       if (method !== 'POST') return fail(res, 405, 'method not allowed');
+      if (parts[1] === 'load' || parts[1] === 'unload') {
+        if (localServer() === 'splash') return fail(res, 409, SPLASH_NO_CONTROL);
+      }
       if (parts[1] === 'load') {
         let body: Record<string, unknown> = {};
         try {
@@ -381,7 +387,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     } catch (e) {
       if (e instanceof LmsError) return fail(res, e.status, e.message);
       console.error('model control failed:', e);
-      return fail(res, 502, 'LM Studio CLI failed');
+      return fail(res, 502, 'the model control request failed');
     }
   }
 
@@ -435,8 +441,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
           model = act.model as string;
         } else {
           const ms = await getModelState();
-          if (!ms.selected || (ms.lmsAvailable && !ms.loaded.length)) return fail(res, 409, 'no model loaded');
-          model = ms.selected;
+          const why = noModelMessage(ms);
+          if (why) return fail(res, 409, why);
+          model = ms.selected as string;
         }
         if (activeRun()) return fail(res, 409, 'a run is already active');
       }
@@ -587,8 +594,9 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         model = run.model;
       } else {
         const ms = await getModelState();
-        if (!ms.selected || (ms.lmsAvailable && !ms.loaded.length)) return fail(res, 409, 'no model loaded');
-        model = ms.selected;
+        const why = noModelMessage(ms);
+        if (why) return fail(res, 409, why);
+        model = ms.selected as string;
       }
       if (activeRun()) return fail(res, 409, 'a run is already active');
     }

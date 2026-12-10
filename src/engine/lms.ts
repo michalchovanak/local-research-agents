@@ -8,6 +8,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { probeModels } from './llm.ts';
 import { parallelism } from './parallel.ts';
+import { SPLASH_NOT_RUNNING, SPLASH_NO_CONTROL, localServer, type LocalServer } from './local-server.ts';
 
 export interface LmsResult {
   stdout: string;
@@ -26,6 +27,8 @@ export interface AvailableModel {
   sizeBytes: number;
 }
 export interface ModelState {
+  /** the local model server this state describes */
+  server: LocalServer;
   lmsAvailable: boolean;
   serverRunning: boolean;
   busy: boolean;
@@ -136,8 +139,28 @@ async function lmsJson(args: string[]): Promise<unknown[]> {
 
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 
+/**
+ * Splash: the state is what GET {base}/models says, nothing else (`lms` is never called). `loaded` is the model(s) the
+ * server reports, `selected` the first of them (a saved WOA_MODEL that Splash does not serve is ignored), `available` stays empty.
+ */
+async function getSplashState(): Promise<ModelState> {
+  const probe = await probeModels(1500);
+  const loaded = probe.models.map((key) => ({ key, sizeBytes: 0 }));
+  return { server: 'splash', lmsAvailable: false, serverRunning: probe.reachable, busy: false, selected: loaded[0]?.key ?? null, loaded, available: [] };
+}
+
+/** Why a run cannot start on the selected local server, or null when it can. */
+export function noModelMessage(ms: ModelState): string | null {
+  if (ms.server === 'splash') {
+    if (!ms.serverRunning) return SPLASH_NOT_RUNNING;
+    return ms.selected ? null : 'Splash is running but reports no model. Restart it with `splash serve --model <model>`.';
+  }
+  return !ms.selected || (ms.lmsAvailable && !ms.loaded.length) ? 'no model loaded' : null;
+}
+
 export async function getModelState(): Promise<ModelState> {
-  const state: ModelState = { lmsAvailable: true, serverRunning: false, busy, selected: null, loaded: [], available: [] };
+  if (localServer() === 'splash') return getSplashState();
+  const state: ModelState = { server: 'lmstudio', lmsAvailable: true, serverRunning: false, busy, selected: null, loaded: [], available: [] };
   const probe = probeModels(1500);
   try {
     const ps = await lmsJson(['ps', '--json']);
@@ -172,6 +195,7 @@ async function ensureFree(): Promise<void> {
 }
 
 export async function loadModel(model: unknown, contextLength: unknown): Promise<ModelState> {
+  if (localServer() === 'splash') throw new LmsError(409, SPLASH_NO_CONTROL);
   await ensureFree();
   busy = true;
   try {
@@ -205,6 +229,7 @@ export async function loadModel(model: unknown, contextLength: unknown): Promise
 }
 
 export async function unloadModels(): Promise<ModelState> {
+  if (localServer() === 'splash') throw new LmsError(409, SPLASH_NO_CONTROL);
   await ensureFree();
   busy = true;
   try {

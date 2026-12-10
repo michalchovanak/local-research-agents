@@ -1,4 +1,4 @@
-// Model providers: the local server (LM Studio) and three optional cloud providers with the user's own API key.
+// Model providers: the local server (LM Studio or Splash) and three optional cloud providers with the user's own API key.
 // This module knows the providers, where their keys come from, which one is active, and how to list their models.
 // A key is NEVER returned from here except to cloud.ts for the one request that needs it; every message that leaves
 // this module has been through scrub().
@@ -6,6 +6,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { httpText } from './llm.ts';
+import { LMSTUDIO_URL, localBaseUrl } from './local-server.ts';
 import { KEY_RE, configDir, getKeyStore, writePrivate } from './keystore.ts';
 
 export type ProviderId = 'local' | 'openai' | 'gemini' | 'anthropic';
@@ -24,7 +25,7 @@ export interface ProviderDef {
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderDef> = {
-  local: { id: 'local', label: 'On this computer', cloud: false, baseEnv: 'WOA_LLM_URL', defaultBase: 'http://localhost:1234/v1', envKeys: [], keyUrl: '' },
+  local: { id: 'local', label: 'On this computer', cloud: false, baseEnv: 'WOA_LLM_URL', defaultBase: LMSTUDIO_URL, envKeys: [], keyUrl: '' },
   openai: { id: 'openai', label: 'OpenAI', cloud: true, baseEnv: 'WOA_OPENAI_URL', defaultBase: 'https://api.openai.com/v1', envKeys: ['OPENAI_API_KEY'], keyUrl: 'https://platform.openai.com/api-keys' },
   gemini: { id: 'gemini', label: 'Gemini', cloud: true, baseEnv: 'WOA_GEMINI_URL', defaultBase: 'https://generativelanguage.googleapis.com/v1beta/openai', envKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'], keyUrl: 'https://aistudio.google.com/apikey' },
   anthropic: { id: 'anthropic', label: 'Claude', cloud: true, baseEnv: 'WOA_ANTHROPIC_URL', defaultBase: 'https://api.anthropic.com/v1', envKeys: ['ANTHROPIC_API_KEY'], keyUrl: 'https://console.anthropic.com/settings/keys' },
@@ -34,6 +35,7 @@ export const isProviderId = (v: unknown): v is ProviderId => typeof v === 'strin
 export const isCloud = (v: unknown): boolean => isProviderId(v) && PROVIDERS[v].cloud;
 
 export function baseUrl(id: ProviderId): string {
+  if (id === 'local') return localBaseUrl();
   const def = PROVIDERS[id];
   return (process.env[def.baseEnv] || def.defaultBase).replace(/\/+$/, '');
 }

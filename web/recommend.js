@@ -1,6 +1,6 @@
 // "Recommended for this Mac": hardware, the catalogue pick, a confirmed download with progress, and the fit marks
 // used by the model picker. The server does all the thinking (GET /api/hardware); this file only shows it.
-import { h, btn, api, store, notify, subscribe, activeRun, refreshModel, refreshConfig, confirmDialog, announce, activeProvider } from './core.js';
+import { h, btn, api, store, notify, subscribe, activeRun, refreshModel, refreshConfig, confirmDialog, announce, activeProvider, localServerId } from './core.js';
 
 const SRC = 'LM Studio catalogue';
 let timer = 0;
@@ -9,7 +9,7 @@ let error = '';
 let connecting = false;
 
 export async function refreshHardware() {
-  if (activeProvider() !== 'local') return; // a cloud provider is active: nothing is asked of LM Studio
+  if (activeProvider() !== 'local' || localServerId() !== 'lmstudio') return; // a cloud provider or Splash is in use: nothing is asked of LM Studio
   try { store.hardware = await (await api('/hardware')).json(); } catch { /* the card simply stays hidden */ }
   notify();
 }
@@ -70,7 +70,7 @@ async function connect(key) {
 
 /** Show the card only when LM Studio is there but has no model at all (none installed, none loaded). */
 export function needsModel() {
-  if (activeProvider() !== 'local') return false;
+  if (activeProvider() !== 'local' || localServerId() !== 'lmstudio') return false;
   const m = store.modelState;
   return !!(m && m.lmsAvailable && !(m.loaded || []).length && !(m.available || []).length) || !!(store.hardware && ['running', 'done'].includes(store.hardware.download.state) && m && !(m.loaded || []).length);
 }

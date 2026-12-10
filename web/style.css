@@ -522,6 +522,8 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent-f
 .row-ctl { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; max-width: 100%; }
 .row--notice .row-text { flex-basis: 100%; }
 .row--notice .row-desc { max-width: 66ch; }
+.cmd-box { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: var(--sp-2); min-width: 0; max-width: 100%; }
+.cmd { font-family: var(--mono); font-size: 0.86em; padding: 6px 10px; border-radius: var(--r-chip); background: var(--ctl); user-select: all; overflow-wrap: anywhere; }
 .keyform { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--sp-2); }
 .keyform input.field-in { width: 240px; }
 .state-val { display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; text-align: right; }
@@ -533,7 +535,7 @@ input[type="checkbox"] { width: 16px; height: 16px; accent-color: var(--accent-f
 @container (max-width: 560px) {
   .row { flex-direction: column; align-items: stretch; }
   .row-text { flex: none; }
-  .row-ctl, .keyform, .state-val { justify-content: flex-start; }
+  .row-ctl, .keyform, .state-val, .cmd-box { justify-content: flex-start; }
   .state-words { justify-items: start; }
   input.field-in, .keyform input.field-in, .popup { width: 100%; }
 }

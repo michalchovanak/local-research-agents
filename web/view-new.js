@@ -201,6 +201,10 @@ function modelReady() {
     if (!p || !p.configured) return { ok: false, why: 'Add a key for ' + providerLabel(activeProvider()) + ' first' };
     return activeModel() ? { ok: true } : { ok: false, why: 'Choose a ' + providerLabel(activeProvider()) + ' model in Settings' };
   }
+  if (m && m.server === 'splash') {
+    if (!m.serverRunning) return { ok: false, why: 'Start Splash in Terminal first' };
+    return m.selected ? { ok: true } : { ok: false, why: 'Splash reports no model' };
+  }
   if (m && m.lmsAvailable) {
     if (m.busy) return { ok: false, why: 'The model is loading. This can take a minute.' };
     return (m.loaded || []).length ? { ok: true } : { ok: false, why: 'Connect a model first' };

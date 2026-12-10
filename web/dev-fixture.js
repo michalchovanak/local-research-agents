@@ -39,7 +39,15 @@ let dlState = { state: 'idle', id: null, percent: null, line: '', error: null };
 let dlTimer = 0;
 const LOAD_MS = Number(process.env.LOAD_MS) || 2000;
 const model = { busy: false, selected: LMS && MODELS[0] ? MODELS[0].key : null, loaded: LMS && MODELS[0] && !process.env.FIXTURE_UNLOADED ? [MODELS[0].key] : [] };
-const modelState = () => ({
+// WOA_LOCAL_SERVER=splash (set by the real settings code when the Settings page saves it): a fake Splash. FIXTURE_SPLASH_DOWN=1 = not running.
+const SPLASH_MODEL = 'unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M';
+const isSplash = () => process.env.WOA_LOCAL_SERVER === 'splash';
+const SPLASH_NO_CONTROL = 'Splash loads its model when you start it: splash serve --model <model>';
+const modelState = () => isSplash() ? ({
+  server: 'splash', lmsAvailable: false, serverRunning: !process.env.FIXTURE_SPLASH_DOWN, busy: false,
+  selected: process.env.FIXTURE_SPLASH_DOWN ? null : SPLASH_MODEL, loaded: process.env.FIXTURE_SPLASH_DOWN ? [] : [{ key: SPLASH_MODEL, sizeBytes: 0 }], available: [],
+}) : ({
+  server: 'lmstudio',
   lmsAvailable: LMS, serverRunning: LMS && model.loaded.length > 0, busy: model.busy, selected: model.selected,
   loaded: model.loaded.map((k) => ({ key: k, sizeBytes: MODELS.find((m) => m.key === k).sizeBytes })),
   available: LMS ? MODELS : [],
@@ -475,7 +483,8 @@ const server = http.createServer(async (req, res) => {
   const parts = p.slice(5).split('/').filter(Boolean); // after /api/
   if (parts[0] === 'config' && req.method === 'GET') {
     if (provActive.provider !== 'local') return json(res, 200, { llmUrl: 'http://localhost:1234/v1', model: provActive.model, provider: provActive.provider, search: 'ddg', mockForced: false, llmReachable: null, parallel: 2 });
-    return json(res, 200, { llmUrl: 'http://localhost:1234/v1', model: model.selected, provider: 'local', search: 'ddg', mockForced: false, llmReachable: process.env.FIXTURE_LLM_DOWN ? false : true });
+    if (isSplash()) return json(res, 200, { llmUrl: 'http://localhost:8000/v1', localServer: 'splash', model: modelState().selected, provider: 'local', search: 'ddg', mockForced: false, llmReachable: !process.env.FIXTURE_SPLASH_DOWN });
+    return json(res, 200, { llmUrl: 'http://localhost:1234/v1', localServer: 'lmstudio', model: model.selected, provider: 'local', search: 'ddg', mockForced: false, llmReachable: process.env.FIXTURE_LLM_DOWN ? false : true });
   }
   if (parts[0] === 'providers') return providersApi(req, res, parts.slice(1));
   if (parts[0] === 'settings' && parts.length === 1) return settingsApi(req, res); // the real settings code on a scratch WOA_CONFIG (see settingsApi)
@@ -510,6 +519,7 @@ const server = http.createServer(async (req, res) => {
   if (parts[0] === 'model') {
     if (parts.length === 1 && req.method === 'GET') return json(res, 200, modelState());
     if (req.method === 'POST' && (parts[1] === 'load' || parts[1] === 'unload')) {
+      if (isSplash()) return json(res, 409, { error: SPLASH_NO_CONTROL });
       const b = await readBody(req);
       if (!LMS) return json(res, 501, { error: 'LM Studio CLI not found' });
       if (model.busy) return json(res, 409, { error: 'another model operation is in progress' });

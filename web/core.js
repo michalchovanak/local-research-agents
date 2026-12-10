@@ -146,6 +146,14 @@ export const activeProvider = () => (store.providers && store.providers.active &
 export const activeModel = () => (store.providers && store.providers.active && store.providers.active.model) || '';
 export const providerInfo = (id) => (store.providers && store.providers.providers.find((p) => p.id === id)) || null;
 export const providerLabel = (id) => { const p = providerInfo(id); return p ? p.label : id === 'openai' ? 'OpenAI' : id === 'gemini' ? 'Gemini' : id === 'anthropic' ? 'Claude' : String(id); };
+/** The local model server in use: 'lmstudio' or 'splash'. The Settings value first, then what the server reports. */
+export const localServerId = () => {
+  const s = store.settings && store.settings.settings && store.settings.settings.WOA_LOCAL_SERVER;
+  const v = (s && s.value) || (store.modelState && store.modelState.server) || (store.config && store.config.localServer);
+  return v === 'splash' ? 'splash' : 'lmstudio';
+};
+export const localServerLabel = () => (localServerId() === 'splash' ? 'Splash' : 'LM Studio');
+export const SPLASH_COMMAND = 'splash serve --model <model>';
 export const isCloud = (id) => id === 'openai' || id === 'gemini' || id === 'anthropic';
 
 /** The one sentence that says where the research goes. Shown whenever a cloud provider is in use. */
@@ -166,7 +174,7 @@ export function usageText(u) {
 }
 
 export async function refreshModel() {
-  if (activeProvider() !== 'local') return; // a cloud provider is active: LM Studio is left alone
+  if (activeProvider() !== 'local') return; // a cloud provider is active: the local server is left alone
   try { store.modelState = await (await api('/model')).json(); store.modelError = ''; store.offline = false; }
   catch (e) {
     if (e.network) { store.offline = true; store.modelState = null; store.modelError = e.message; }

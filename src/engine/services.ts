@@ -5,6 +5,7 @@
 
 import { execFile } from 'node:child_process';
 import { probeModels } from './llm.ts';
+import { SPLASH_NOT_RUNNING, localServer } from './local-server.ts';
 import { getActive } from './providers.ts';
 import {
   getModelState,
@@ -213,12 +214,24 @@ async function startSearch(): Promise<void> {
   st.search = { ...st.search, state: 'ready', provider: 'searxng', detail: '' };
 }
 
-// ---- LM Studio ----
+// ---- the local model server (LM Studio, or Splash which is only looked at) ----
 async function startModel(): Promise<void> {
   if (getActive().provider !== 'local') {
     // a cloud provider is active: LM Studio is left exactly as it is (no server start, no model load)
     st.lmStudio = { ...st.lmStudio, state: 'off', detail: 'a cloud provider is active' };
     st.model = { ...st.model, state: 'off', detail: 'a cloud provider is active' };
+    return;
+  }
+  if (localServer() === 'splash') {
+    // Splash is started by the person in Terminal: the app only looks (never `lms`, never starts anything)
+    const p = await probeModels(1500);
+    if (!p.reachable) {
+      st.lmStudio = { ...st.lmStudio, state: 'unavailable', detail: SPLASH_NOT_RUNNING };
+      st.model = { ...st.model, state: 'unavailable', detail: SPLASH_NOT_RUNNING };
+    } else {
+      st.lmStudio = { ...st.lmStudio, state: 'ready', detail: '' };
+      st.model = p.models.length ? { ...st.model, state: 'ready', key: p.models[0], detail: 'served by Splash' } : { ...st.model, state: 'off', detail: 'Splash reports no model' };
+    }
     return;
   }
   st.lmStudio = { ...st.lmStudio, state: 'starting', detail: '' };
