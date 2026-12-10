@@ -4,6 +4,7 @@ import { AGENTS } from './types.ts';
 import { namedAgents } from './config.ts';
 import type { Ctx, DepthPreset, FinishReason, Note, NoteInput, Provider, Question, ReaderResult, ToolOutcome } from './types.ts';
 import { RunAbort } from './abort.ts';
+import { searchOutage } from './outage.ts';
 import { DONE_SCORE, activeLenses, applyAcceptanceGate, coverageOf, ensureLensCoverage, finalizeNext, isUsable, rephraseForUncovered, shapeByFocus, uncoveredLenses } from './lenses.ts';
 import type { Focus } from './lenses.ts';
 import { GapTracker, giveUpLine } from './gaps.ts';
@@ -36,6 +37,8 @@ class RunCtx implements Ctx {
   round = 0;
   positions = new Map<string, string>();
   roundNotes: string[] = [];
+  /** web searches of the current round: how many ran and how many the search engines blocked (see searchOutage) */
+  searches = { total: 0, blocked: 0 };
   /** aborted when one lane of concurrent work fails, so its siblings stop at their next call (and in-flight requests end) */
   private lanes = new AbortController();
   readonly signal: AbortSignal;
@@ -202,6 +205,7 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     const roundsLeft = h.run.maxRounds - n;
     ctx.round = round;
     ctx.roundNotes = [];
+    ctx.searches = { total: 0, blocked: 0 };
     ctx.checkpoint();
 
     // 0. the human: intake questions (first round of a new run), the requester's comments, a question for later rounds
@@ -262,6 +266,12 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
 
     // 3. table
     for (const [agent, summary] of summaries) if (!told.has(agent)) tell(agent, summary);
+    // the search engines stopped answering: carrying on would burn the remaining rounds and write a report from almost nothing
+    const outage = searchOutage(ctx.searches, ctx.roundNotes.length);
+    if (outage) {
+      ctx.say('editor', outage, 'all');
+      throw new RunAbort('error', outage);
+    }
     ctx.checkpoint();
     ctx.move('skeptic', 'table');
     const fresh = ctx.notes().filter((n) => ctx.roundNotes.includes(n.noteId));

@@ -194,6 +194,8 @@ export interface Ctx {
   round: number;
   /** throws RunAbort when a stop was requested or the time budget is spent */
   checkpoint(): void;
+  /** web searches of the current round (total and those the search engines blocked); absent in tests that build their own context */
+  searches?: { total: number; blocked: number };
   move(agent: string, to: string): void;
   status(agent: string, text: string): void;
   say(agent: string, text: string, to?: string): void;

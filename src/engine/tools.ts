@@ -464,8 +464,8 @@ const BACKOFF_MS = 2000;
 
 /** thrown when the search provider keeps answering 202/429 after one retry */
 export class SearchRateLimited extends Error {
-  constructor(provider: string, status: number) {
-    super(`${provider} is rate-limiting this client (HTTP ${status})`);
+  constructor(provider: string, status: number, detail?: string) {
+    super(detail ? `${provider}: ${detail}` : `${provider} is rate-limiting this client (HTTP ${status})`);
     this.name = 'SearchRateLimited';
   }
 }
@@ -508,7 +508,10 @@ export async function webSearch(query: string, notice?: (msg: string) => void): 
     const res = await fetch(url, { signal, headers: { accept: 'application/json' } });
     if (res.status === 429) throw new SearchRateLimited('SearXNG', 429);
     if (!res.ok) throw new Error(`SearXNG answered HTTP ${res.status}`);
-    const j = (await res.json()) as { results?: { title?: string; url?: string; content?: string }[] };
+    const j = (await res.json()) as { results?: { title?: string; url?: string; content?: string }[]; unresponsive_engines?: unknown };
+    // nothing found AND the engines behind SearXNG failed (blocked, rate-limited, timed out): that is an outage, not an empty answer
+    const down = Array.isArray(j.unresponsive_engines) ? j.unresponsive_engines.map((e) => (Array.isArray(e) ? e.map(String).join(' ') : String(e))).filter(Boolean) : [];
+    if (!(j.results ?? []).length && down.length) throw new SearchRateLimited('SearXNG', 0, `no engine answered (${down.slice(0, 4).join(', ').slice(0, 160)})`);
     return (j.results ?? [])
       .filter((r) => r.url && r.title)
       .slice(0, SEARCH_FETCH)

@@ -173,7 +173,17 @@ search:
   formats:
     - html
     - json
+engines:
+  - name: bing
+    disabled: false
+  - name: brave
+    disabled: false
+  - name: yahoo
+    disabled: false
 ```
+
+The `engines` block turns on more web engines than the default. With only one or two, a busy day of research gets them
+blocked and every search comes back empty; the team then stops the run and says so.
 
 Create the container once:
 

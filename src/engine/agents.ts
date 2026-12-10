@@ -530,10 +530,12 @@ export function createLlmProvider(model: string): Provider {
       try {
         const raw = await webSearch(query, (m) => ctx.toolResult(agent, 'web_search', true, m));
         lists.push(raw.map((r) => ({ ...r, source: r.source ?? 'web' })));
+        if (ctx.searches) ctx.searches.total++;
         return { ok: true, summary: `${raw.length} results`, text: '' };
       } catch (e) {
         if (e instanceof SearchRateLimited) {
           limited = true;
+          if (ctx.searches) { ctx.searches.total++; ctx.searches.blocked++; }
           throw new Error(`search provider is rate-limited (${e.message}); no results for this query`);
         }
         throw e;
