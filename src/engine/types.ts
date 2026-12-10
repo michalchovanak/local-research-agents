@@ -1,6 +1,7 @@
 // Shared types and constants. See docs/PROTOCOL.md.
 
 import type { HumanView, RawAsked, RawTriage } from './human.ts';
+import type { Focus } from './lenses.ts';
 
 export type Role = 'scout' | 'skeptic' | 'editor' | 'reader' | 'judge';
 
@@ -95,6 +96,8 @@ export interface Run {
   intakeWaitSec?: number;
   /** the run this one continues (additive) */
   continuedFrom?: string;
+  /** the requester's research focus: lens id -> 'more' | 'less'; absent or null = every lens normal (additive) */
+  focus?: Focus | null;
   /** the reader's own highlights and notes on the report; added to the library list and the run view, never saved in run.json (additive) */
   annotationCount?: number;
 }
@@ -213,6 +216,10 @@ export interface Ctx {
   readonly provider?: string;
   /** what the requester told us: facts, open assumptions, writing instructions (absent in read-only contexts) */
   human?(): HumanView;
+  /** the requester's research focus (absent = none) */
+  readonly focus?: Focus | null;
+  /** judge items that were researched in two rounds without a new kept note and are not asked again (absent = none) */
+  readonly gaveUp?: string[];
   /** a lane of concurrent work failed: tell the other lanes to stop at once (the pool rethrows the first error) */
   cancelLanes?(e: unknown): void;
   /** the share of the run's time budget that is still left, 1 = all of it, 0 = none (absent in read-only contexts: treat as 1) */
@@ -251,6 +258,8 @@ export interface OutlineInput {
   uncovered: string[];
   /** assumptions the team worked with because nobody answered a question (named in "What we could not find out") */
   assumptions?: string[];
+  /** judge items searched in two rounds without result: listed in "What we could not find out" as not found */
+  gaveUp?: string[];
 }
 
 export interface RawOutline {
@@ -266,6 +275,8 @@ export interface SectionInput {
   missing?: string[];
   uncovered?: string[];
   assumptions?: string[];
+  /** for "What we could not find out": items searched in two rounds without a usable result */
+  gaveUp?: string[];
   /** notes the moderator added to this section after the first draft; every one must be cited (see moderator.ts) */
   hints?: SectionHint[];
 }

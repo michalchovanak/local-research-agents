@@ -86,6 +86,90 @@ export const LENS_HEADINGS: Record<string, string> = {
   risks: 'What can go wrong',
 };
 
+/** plain-language lens names for prompts and messages (the web form uses the same words) */
+export const LENS_PLAIN: Record<string, string> = {
+  practice: 'what others do',
+  research: 'studies and reports',
+  technology: 'new tools and technology',
+  forecast: 'where it is heading',
+  economics: 'costs and prices',
+  risks: 'legal and risks',
+};
+
+// ---------- research focus: the requester says which lenses to go deeper on and which to keep brief ----------
+
+export type FocusMode = 'more' | 'less';
+/** lens id -> mode; a lens that is absent is normal */
+export type Focus = Record<string, FocusMode>;
+
+/** Validates the `focus` of POST /api/runs: an object of lens id -> 'more' | 'less'. Empty or absent means no focus (null). */
+export function parseFocus(x: unknown): { ok: true; focus: Focus | null } | { ok: false; error: string } {
+  if (x === undefined || x === null) return { ok: true, focus: null };
+  if (typeof x !== 'object' || Array.isArray(x)) return { ok: false, error: 'focus must be an object of lens id to "more" or "less"' };
+  const out: Focus = {};
+  for (const [k, v] of Object.entries(x as Record<string, unknown>)) {
+    if (!LENS_IDS.includes(k)) return { ok: false, error: `focus: unknown lens "${k.slice(0, 40)}" (use ${LENS_IDS.join(', ')})` };
+    if (v !== 'more' && v !== 'less') return { ok: false, error: `focus.${k} must be "more" or "less"` };
+    out[k] = v;
+  }
+  return { ok: true, focus: Object.keys(out).length ? out : null };
+}
+
+/** Reads a focus back from stored data (run.json, an event): anything malformed is dropped. */
+export function focusOf(x: unknown): Focus | null {
+  const r = parseFocus(x);
+  return r.ok ? r.focus : null;
+}
+
+export function lensesWith(focus: Focus | null | undefined, mode: FocusMode): string[] {
+  return focus ? LENS_IDS.filter((l) => focus[l] === mode) : [];
+}
+
+/** the lenses that count for coverage: every lens the requester did not ask to keep brief */
+export function activeLenses(focus?: Focus | null): string[] {
+  return LENS_IDS.filter((l) => focus?.[l] !== 'less');
+}
+
+/** a question that asks for the newest developments of a lens (k = 0 or 1 picks the wording) */
+export function freshQuestion(lens: string, task: string, k = 0): Question {
+  const def = LENSES.find((l) => l.id === lens) ?? LENSES[0];
+  const topic = shortTopic(task);
+  const text = k % 2 === 0
+    ? `What are the newest developments in the last 12 months (new releases, launches, what changed) for this angle: ${LENS_PLAIN[def.id]}? Name the products and people. Topic: ${topic}`
+    : `Which named products, projects or people made news on this in the last 12 months, and what exactly did they announce or publish? Angle: ${LENS_PLAIN[def.id]}. Topic: ${topic}`;
+  return { text, lens: def.id };
+}
+
+/**
+ * Applies the requester's focus to a question list: a 'less' lens keeps at most one question in the first plan and none later,
+ * a 'more' lens gets at least two questions (added ones ask for the newest developments). Questions the requester's own comments
+ * add are injected after this step and are never cut by it.
+ */
+export function shapeByFocus(qs: Question[], focus: Focus | null | undefined, task: string, first: boolean): Question[] {
+  if (!focus) return qs;
+  const less = lensesWith(focus, 'less');
+  const more = lensesWith(focus, 'more');
+  const out = qs.filter((q) => !less.includes(q.lens));
+  if (first) for (const l of less) {
+    const one = qs.find((q) => q.lens === l);
+    if (one) out.push(one);
+  }
+  for (const l of more) {
+    const have = () => out.filter((q) => q.lens === l).length;
+    for (let k = 0; have() < 2 && k < 4; k++) {
+      const q = freshQuestion(l, task, k);
+      if (!out.some((x) => norm(x.text) === norm(q.text))) out.push(q);
+    }
+  }
+  const cap = Math.min(12, Math.max(MAX_QUESTIONS, 2 * more.length + (LENS_IDS.length - more.length - less.length)));
+  const count = (l: string) => out.filter((q) => q.lens === l).length;
+  for (let i = out.length - 1; i >= 0 && out.length > cap; i--) {
+    const l = out[i].lens;
+    if (count(l) > (more.includes(l) ? 2 : 1)) out.splice(i, 1);
+  }
+  return sortByLens(out);
+}
+
 export function isLens(x: unknown): x is string {
   return typeof x === 'string' && LENS_IDS.includes(x);
 }
@@ -185,12 +269,12 @@ export function coverageOf(notes: Note[]): Record<string, number> {
   return c;
 }
 
-export function underCovered(coverage: Record<string, number>): string[] {
-  return LENS_IDS.filter((l) => (coverage[l] ?? 0) < MIN_KEPT_PER_LENS).sort((a, b) => (coverage[a] ?? 0) - (coverage[b] ?? 0) || orderOf(a) - orderOf(b));
+export function underCovered(coverage: Record<string, number>, focus?: Focus | null): string[] {
+  return activeLenses(focus).filter((l) => (coverage[l] ?? 0) < MIN_KEPT_PER_LENS).sort((a, b) => (coverage[a] ?? 0) - (coverage[b] ?? 0) || orderOf(a) - orderOf(b));
 }
 
-export function coverageTable(coverage: Record<string, number>): string {
-  return LENS_IDS.map((l) => `- ${l}: ${coverage[l] ?? 0} usable note(s)${(coverage[l] ?? 0) < MIN_KEPT_PER_LENS ? '  <- needs more' : ''}`).join('\n');
+export function coverageTable(coverage: Record<string, number>, focus?: Focus | null): string {
+  return LENS_IDS.map((l) => `- ${l}: ${coverage[l] ?? 0} usable note(s)${focus?.[l] === 'less' ? '  (requester wants this brief: no more needed)' : (coverage[l] ?? 0) < MIN_KEPT_PER_LENS ? '  <- needs more' : ''}`).join('\n');
 }
 
 /** Lenses of the non-rejected notes that the report cites. */
@@ -221,15 +305,15 @@ export function looksUnanswerable(q: string, now = new Date()): boolean {
  * every lens with fewer than MIN_KEPT_PER_LENS usable notes gets at least one question (templated when the editor
  * left it out), and questions of under-covered lenses come first when the list has to be cut.
  */
-export function finalizeNext(raw: RawQuestion[], input: { missing: string[]; coverage: Record<string, number> }, task: string, now = new Date()): Question[] {
-  const need = underCovered(input.coverage);
+export function finalizeNext(raw: RawQuestion[], input: { missing: string[]; coverage: Record<string, number>; focus?: Focus | null }, task: string, now = new Date()): Question[] {
+  const need = underCovered(input.coverage, input.focus);
   let pool = raw.filter((r) => r.text.trim() && !looksUnanswerable(r.text, now));
   if (!pool.length) pool = input.missing.filter((m) => m.trim() && !looksUnanswerable(m, now)).map((m) => ({ text: m.trim(), lens: null }));
   const rank = (r: RawQuestion) => (r.lens && need.includes(r.lens) ? 0 : 1);
   pool = pool.map((r, i) => ({ r, i })).sort((a, b) => rank(a.r) - rank(b.r) || a.i - b.i).map((x) => x.r);
   if (!need.length && !pool.length) {
     // everything is covered and nothing is left to ask: go deeper on the two thinnest lenses
-    const thin = [...LENS_IDS].sort((a, b) => (input.coverage[a] ?? 0) - (input.coverage[b] ?? 0) || orderOf(a) - orderOf(b)).slice(0, 2);
+    const thin = activeLenses(input.focus).sort((a, b) => (input.coverage[a] ?? 0) - (input.coverage[b] ?? 0) || orderOf(a) - orderOf(b)).slice(0, 2);
     return sortByLens(thin.map((l) => templateQuestion(l, task)));
   }
   return ensureLensCoverage(pool, task, need, MAX_QUESTIONS);
@@ -244,9 +328,9 @@ export function usableCount(notes: Note[]): number {
 }
 
 /** Lenses without a single usable (keep or weak) note. */
-export function uncoveredLenses(notes: Note[]): string[] {
+export function uncoveredLenses(notes: Note[], focus?: Focus | null): string[] {
   const c = coverageOf(notes);
-  return LENS_IDS.filter((l) => (c[l] ?? 0) < MIN_KEPT_PER_LENS_FOR_DONE);
+  return activeLenses(focus).filter((l) => (c[l] ?? 0) < MIN_KEPT_PER_LENS_FOR_DONE);
 }
 
 export interface GateInput {
@@ -256,6 +340,14 @@ export interface GateInput {
   notes: Note[];
   report: string;
   lensesCovered: string[];
+  /** the requester's focus: 'less' lenses are never required (see activeLenses) */
+  focus?: Focus | null;
+}
+
+/** how many lenses a report must draw on for a high score, and how many of the given ones count (lenses kept brief do not) */
+export function lensGate(covered: string[], focus?: Focus | null): { have: number; need: number } {
+  const active = activeLenses(focus);
+  return { have: covered.filter((l) => active.includes(l)).length, need: Math.min(MIN_LENSES_FOR_HIGH_SCORE, active.length) };
 }
 
 export interface GateResult {
@@ -278,8 +370,9 @@ export function applyAcceptanceGate(g: GateInput): GateResult {
     const kept = keptCount(g.notes);
     if (usable < MIN_USABLE_NOTES_FOR_DONE) reasons.push(`Only ${usable} usable notes (keep or weak); need ${MIN_USABLE_NOTES_FOR_DONE}`);
     if (kept < MIN_KEPT_NOTES_FOR_DONE) reasons.push(`Only ${kept} kept notes; need ${MIN_KEPT_NOTES_FOR_DONE} of them to be keep`);
-    for (const l of uncoveredLenses(g.notes)) reasons.push(`Lens not covered: ${l}`);
-    if (g.lensesCovered.length < MIN_LENSES_FOR_HIGH_SCORE) reasons.push(`The report draws on only ${g.lensesCovered.length} lenses; need ${MIN_LENSES_FOR_HIGH_SCORE}`);
+    for (const l of uncoveredLenses(g.notes, g.focus)) reasons.push(`Lens not covered: ${l}`);
+    const lg = lensGate(g.lensesCovered, g.focus);
+    if (lg.have < lg.need) reasons.push(`The report draws on only ${lg.have} lenses; need ${lg.need}`);
     const cited = new Set([...g.report.matchAll(/\[(n\d{3,})\]/gi)].map((m) => m[1].toLowerCase())).size;
     if (cited < MIN_CITED_NOTES_FOR_HIGH_SCORE) reasons.push(`The report cites only ${cited} notes; need ${MIN_CITED_NOTES_FOR_HIGH_SCORE}`);
     if (reasons.length) {

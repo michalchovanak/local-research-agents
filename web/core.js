@@ -246,6 +246,33 @@ export const LENS_LABELS = {
 };
 export const lensLabel = (l) => (l ? LENS_LABELS[l] || cap(String(l)) : '');
 
+// Research focus: plain-language lens names (the short labels above are too terse for a person choosing what to read about).
+export const FOCUS_LENSES = [
+  ['practice', 'What others do'],
+  ['research', 'Studies and reports'],
+  ['technology', 'New tools and technology'],
+  ['forecast', 'Where it is heading'],
+  ['economics', 'Costs and prices'],
+  ['risks', 'Legal and risks'],
+];
+/** { lens: 'more' | 'less' } with only valid entries, or null */
+export function cleanFocus(f) {
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return null;
+  const out = {};
+  for (const [id] of FOCUS_LENSES) if (f[id] === 'more' || f[id] === 'less') out[id] = f[id];
+  return Object.keys(out).length ? out : null;
+}
+/** One short line for the live view, for example "Going deeper on new tools and technology. Keeping costs and prices brief." Empty without a focus. */
+export function focusSummary(f) {
+  const focus = cleanFocus(f);
+  if (!focus) return '';
+  const names = (mode) => FOCUS_LENSES.filter(([id]) => focus[id] === mode).map(([, n]) => n.toLowerCase());
+  const more = names('more');
+  const less = names('less');
+  const join = (xs) => (xs.length > 1 ? xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1] : xs[0]);
+  return [more.length ? `Going deeper on ${join(more)}.` : '', less.length ? `Keeping ${join(less)} brief.` : ''].filter(Boolean).join(' ');
+}
+
 export const DEPTHS = {
   quick: { label: 'Quick', rounds: 2, time: 'about 45 min', note: 'A first look at the main sources.' },
   standard: { label: 'Standard', rounds: 4, time: 'about 2.5 h', note: 'A balanced report with checked sources.' },

@@ -16,10 +16,13 @@ import {
   editorReviseSectionSystem,
   editorSectionSystem,
   editorTriageSystem,
+  focusBlock,
+  gaveUpBlock,
   instructionBlock,
   judgeAskSystem,
   plainHedge,
   requesterBlock,
+  sectionFocusLine,
   readerSystem,
   judgeSystem,
   noteSystem,
@@ -31,7 +34,7 @@ import {
   wrapUntrusted,
 } from './roles.ts';
 import { mapPool, parallelism } from './parallel.ts';
-import { LENS_IDS, MIN_LENSES_FOR_HIGH_SCORE, coverageOf, coverageTable, lensesCited, normLens, templateQuestion } from './lenses.ts';
+import { LENS_IDS, activeLenses, coverageOf, coverageTable, lensGate, lensesCited, normLens, templateQuestion } from './lenses.ts';
 import { titleProblem } from './titles.ts';
 import { cleanTerms, stripFences, stripGlossary } from './report.ts';
 import { normalizeUrl, registrableDomain } from './searchfilter.ts';
@@ -636,7 +639,7 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}Today is ${t.iso}. Return a JSON array of 6-8 research questions, each as {"lens": "<${LENS_IDS.join('|')}>", "question": "..."}, with at least one per lens. ` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}Today is ${t.iso}. Return a JSON array of 6-8 research questions, each as {"lens": "<${LENS_IDS.join('|')}>", "question": "..."}, with at least one per lens${ctx.focus ? ' (except the lenses to keep brief, which get at most one)' : ''}. ` +
             `Phrase every question so that a web search can answer it, and name the kind of evidence wanted.`,
         },
       ];
@@ -653,8 +656,8 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}Today is ${t.iso}.\n\nThe judge says this is still missing (some items may be unanswerable; drop those):\n${input.missing.length ? input.missing.map((m) => `- ${m}`).join('\n') : '(nothing listed)'}\n\n` +
-            `Coverage (kept notes per lens):\n${coverageTable(input.coverage)}\n\n` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}Today is ${t.iso}.\n\nThe judge says this is still missing (some items may be unanswerable; drop those):\n${input.missing.length ? input.missing.map((m) => `- ${m}`).join('\n') : '(nothing listed)'}\n\n` +
+            `Coverage (kept notes per lens):\n${coverageTable(input.coverage, ctx.focus)}\n\n` +
             `Leads (names worth following up):\n${leads.length ? leads.map((l) => `- ${l}`).join('\n') : '(none)'}\n\n` +
             (input.threads?.length ? `Open threads (notes the report left out; each may be worth a question):\n${wrapUntrusted(input.threads.map((t) => `- ${t}`).join('\n'), 3000)}\n\n` : '') +
             `Last round's questions:\n${input.previous.map((q) => `- [${q.lens}] ${q.text}`).join('\n')}\n\n` +
@@ -804,7 +807,7 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}Usable notes:\n${wrapUntrusted(list, 12000)}\n\n` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}Usable notes:\n${wrapUntrusted(list, 12000)}\n\n` +
             (input.missing.length ? `Still missing according to the judge:\n${input.missing.slice(0, 6).map((m) => `- ${m}`).join('\n')}\n\n` : '') +
             (input.uncovered.length ? `Lenses without a usable note: ${input.uncovered.join(', ')}\n\n` : '') +
             `Reply with JSON only: {"title": "...", "sections": [{"heading": "...", "noteIds": ["n001"]}]}`,
@@ -822,7 +825,7 @@ export function createLlmProvider(model: string): Provider {
       return editorCall(
         ctx,
         editorSectionSystem(new Date(), input.heading, !!block),
-        `Task: ${ctx.task}\n\n${block}${instructionBlock(view?.instructionsFor(input.heading) ?? [])}Today is ${todayInfo().iso}. Items dated after today are planned, not past.\n\nSection heading: ${input.heading}\n\nNotes for this section (use only these):\n${wrapUntrusted(listing, 26000)}\n\n` +
+        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${sectionFocusLine(ctx.focus, input.notes.map((n) => n.lens))}${gaveUpBlock(input.gaveUp)}${instructionBlock(view?.instructionsFor(input.heading) ?? [])}Today is ${todayInfo().iso}. Items dated after today are planned, not past.\n\nSection heading: ${input.heading}\n\nNotes for this section (use only these):\n${wrapUntrusted(listing, 26000)}\n\n` +
           (input.hints?.length
             ? `Notes the moderator added to this section after the first draft (each one MUST be cited with its id):\n${input.hints.map((x) => `- ${x.noteId} (${x.kind}): ${x.reason}`).join('\n')}\n` +
               `When such a note contradicts another note or the report, state the disagreement between the sources plainly, naming both and citing both; never pick a winner silently and never blend them. A new fact gets its own sentence; a consequence is stated as the note's source says it.\n\n`
@@ -842,7 +845,7 @@ export function createLlmProvider(model: string): Provider {
       return editorCall(
         ctx,
         editorRecommendSystem(new Date(), !!block),
-        `Task: ${ctx.task}\n\n${block}${instructionBlock(view?.instructionsFor('Recommendation') ?? [])}Finished sections:\n${wrapUntrusted(body, 16000)}\n\nNotes cited in them:\n${notes.map((n) => `- ${n.noteId} (${n.verdict}${n.weakReasons?.length ? ', hedge: ' + plainHedge(n.weakReasons, n.url) : ''}): ${n.title}`).join('\n')}\n\n` +
+        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${instructionBlock(view?.instructionsFor('Recommendation') ?? [])}Finished sections:\n${wrapUntrusted(body, 16000)}\n\nNotes cited in them:\n${notes.map((n) => `- ${n.noteId} (${n.verdict}${n.weakReasons?.length ? ', hedge: ' + plainHedge(n.weakReasons, n.url) : ''}): ${n.title}`).join('\n')}\n\n` +
           (opts?.shorten
             ? `Your previous draft is below. Item(s) ${opts.shorten.items.join(', ')} have more than ${opts.shorten.maxSentences} sentences. Rewrite the WHOLE recommendation with at most ${opts.shorten.maxSentences} sentences per item: the action, the one or two strongest cited facts, the concrete first step. Drop the other facts. Keep the numbering.\n\nPrevious draft:\n${wrapUntrusted(opts.shorten.previous, 6000)}\n\nWrite the shortened recommendation now.`
             : `Today is ${todayInfo().iso}. Write the recommendation now: 4 to 6 numbered items, each at most 4 sentences.`),
@@ -871,7 +874,7 @@ export function createLlmProvider(model: string): Provider {
       ctx.checkpoint();
       const asked = input.asked.length ? input.asked.map((q) => `- ${q.question} [${q.status}${q.answer ? ': ' + q.answer : ''}]`).join('\n') : '(none yet)';
       const user =
-        `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.()) || 'Nothing is known about the requester yet.\n\n'}` +
+        `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.()) || 'Nothing is known about the requester yet.\n\n'}${focusBlock(ctx.focus)}` +
         `Questions already asked (never repeat or rephrase them, whether answered, skipped or open):\n${asked}\n\n` +
         (input.phase === 'intake'
           ? `The research has not started. Ask only what you would need to know to choose the right recommendation for THIS requester, and only things the requester alone knows: nobody has searched yet, so no question about prices, products or other public facts.\n\n`
@@ -907,11 +910,11 @@ export function createLlmProvider(model: string): Provider {
 
     async judge(ctx, report, questions): Promise<JudgeResult> {
       const messages: ChatMessage[] = [
-        { role: 'system', content: judgeSystem(new Date(), !!requesterBlock(ctx.human?.())) },
+        { role: 'system', content: judgeSystem(new Date(), !!requesterBlock(ctx.human?.()), { focus: ctx.focus, gaveUp: !!ctx.gaveUp?.length }) },
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}Report to judge:\n${wrapUntrusted(report, 14000)}\n\n` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${gaveUpBlock(ctx.gaveUp)}Report to judge:\n${wrapUntrusted(report, 14000)}\n\n` +
             `Reply with JSON only: {"score": 0-10, "missing": ["research question", ...]}`,
         },
       ];
@@ -925,10 +928,11 @@ export function createLlmProvider(model: string): Provider {
         score = 7;
         missing.push(`Support the report with more independent sources (it cites only ${cited.size} distinct notes; at least 4 are needed)`);
       }
-      if (score >= 8 && covered.length < MIN_LENSES_FOR_HIGH_SCORE) {
+      const lg = lensGate(covered, ctx.focus);
+      if (score >= 8 && lg.have < lg.need) {
         score = 7;
-        // answerable questions for the lenses the report does not use, put first so they survive the cut
-        const uncovered = LENS_IDS.filter((l) => !covered.includes(l)).map((l) => templateQuestion(l, ctx.task).text);
+        // answerable questions for the lenses the report does not use (never the ones the requester keeps brief), put first so they survive the cut
+        const uncovered = activeLenses(ctx.focus).filter((l) => !covered.includes(l)).map((l) => templateQuestion(l, ctx.task).text);
         missing.unshift(...uncovered);
       }
       return { score, missing: [...new Set(missing)].slice(0, 8), lensesCovered: covered };

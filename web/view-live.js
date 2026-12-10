@@ -1,6 +1,6 @@
 // LIVE: the office, the stats of a run, and the feed / drawer / report panel.
 import * as attention from './attention.js';
-import { $, h, link, api, store, notify, announce, confirmDialog, headline, fmtDuration, fmtNum, isCloud, providerLabel, cloudNotice, usageText, hostOf, lensLabel, statusTag, reasonText, tag, verdictTag, vendorTag, refreshRuns, refreshConfig, refreshModel, stateBox } from './core.js';
+import { $, h, link, api, store, notify, announce, confirmDialog, headline, fmtDuration, fmtNum, isCloud, providerLabel, cloudNotice, usageText, focusSummary, hostOf, lensLabel, statusTag, reasonText, tag, verdictTag, vendorTag, refreshRuns, refreshConfig, refreshModel, stateBox } from './core.js';
 import { initialState, applyEvent, nameOf, marksOf } from './state.js';
 import { bannerText, TAG_LABEL } from './human-state.js';
 import * as human from './human.js';
@@ -232,6 +232,10 @@ function renderHeader() {
   const ct = cloud ? (S.status === 'finished' ? `Ran on ${providerLabel(prov)}${model ? ' · ' + model : ''}. Your task, the pages the team read and its notes were sent to ${providerLabel(prov)}.` : cloudNotice(prov, model)) : '';
   cn.hidden = !cloud;
   if (cn.textContent !== ct) cn.textContent = ct;
+  const ft = focusSummary(S.focus || (meta && meta.focus));
+  const fl = $('live-focus');
+  fl.hidden = !ft;
+  if (fl.textContent !== ft) fl.textContent = ft;
   const ut = usageText(S.usage || (meta && meta.usage));
   const ul = $('live-usage');
   ul.hidden = !ut;

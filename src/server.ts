@@ -8,6 +8,7 @@ import { probeModels, llmUrl } from './engine/llm.ts';
 import { LmsError, getModelState, loadModel, noModelMessage, unloadModels } from './engine/lms.ts';
 import { SPLASH_NO_CONTROL, localServer } from './engine/local-server.ts';
 import { startRun } from './engine/run.ts';
+import { parseFocus } from './engine/lenses.ts';
 import { KeyChangeError, PROVIDER_IDS, ProviderError, acknowledge, getActive, isCloud, isProviderId, listModels, providerStatus, readSettings, removeKey, saveKey, scrub, setActive } from './engine/providers.ts';
 import type { ProviderId } from './engine/providers.ts';
 import { HumanError, applyHumanBody, commentOnFinished } from './engine/humanflow.ts';
@@ -422,6 +423,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         if (body.context.length > MAX_CONTEXT_CHARS) return fail(res, 400, `context must be at most ${MAX_CONTEXT_CHARS} characters`);
         context = body.context.trim() || null;
       }
+      const parsedFocus = parseFocus(body.focus);
+      if (!parsedFocus.ok) return fail(res, 400, parsedFocus.error);
       let intakeWaitSec = intakeWaitDefault(depth);
       if (body.intakeWaitSec !== undefined && body.intakeWaitSec !== null) {
         const w = typeof body.intakeWaitSec === 'number' ? body.intakeWaitSec : typeof body.intakeWaitSec === 'string' && body.intakeWaitSec.trim() ? Number(body.intakeWaitSec) : NaN;
@@ -458,6 +461,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         depth,
         context,
         intakeWaitSec,
+        focus: parsedFocus.focus,
       });
       return sendJson(res, 201, h.run);
     }
@@ -610,6 +614,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       mock,
       depth,
       context: run.context ?? null,
+      focus: run.focus ?? null,
       intakeWaitSec: clampNum(b.intakeWaitSec, 0, 0, MAX_INTAKE_WAIT_SEC),
       continuedFrom: id,
     });

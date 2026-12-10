@@ -1,7 +1,8 @@
 // The deterministic metrics: pure functions from a loaded run to numbers. No model, no network, no writes.
 // Definitions (one line each) are in definitions.ts and docs/EVAL.md.
 
-import { LENS_IDS } from '../engine/lenses.ts';
+import { LENS_IDS, focusOf, lensesWith } from '../engine/lenses.ts';
+import type { Focus } from '../engine/lenses.ts';
 import type { Note, SourceType } from '../engine/types.ts';
 import type { RunData } from './load.ts';
 import { bodyOf, bodySentences, citationsIn, findRepeats, hostOf, sectionHeadings } from './text.ts';
@@ -120,24 +121,28 @@ export interface LensCoverage {
   ratio: Ratio;
   /** cited kept notes per asked lens */
   perLens: Record<string, number>;
+  /** the run's research focus, null when none was set; the lenses it keeps brief are not in `asked` */
+  focus: Focus | null;
 }
 
 /** The lenses asked: those on the run's `round.started` events; the six standard lenses when the log has none. */
-export function lensesAsked(data: Pick<RunData, 'events'>): string[] {
+export function lensesAsked(data: Pick<RunData, 'events'> & { run?: { focus?: unknown } }): string[] {
+  const less = lensesWith(focusOf(data.run?.focus), 'less');
   const seen = new Set<string>();
   for (const ev of data.events) {
     if (ev.type !== 'round.started' || !Array.isArray(ev.data.lenses)) continue;
     for (const l of ev.data.lenses) if (typeof l === 'string') seen.add(l);
   }
-  return seen.size ? [...seen].sort((a, b) => LENS_IDS.indexOf(a) - LENS_IDS.indexOf(b)) : [...LENS_IDS];
+  const all = seen.size ? [...seen].sort((a, b) => LENS_IDS.indexOf(a) - LENS_IDS.indexOf(b)) : [...LENS_IDS];
+  return all.filter((l) => !less.includes(l)); // a lens the requester kept brief is not counted
 }
 
-export function lensCoverage(asked: string[], notes: Note[], report: string): LensCoverage {
+export function lensCoverage(asked: string[], notes: Note[], report: string, focus: Focus | null = null): LensCoverage {
   const cited = new Set(citationsIn(bodyOf(report)));
   const perLens: Record<string, number> = Object.fromEntries(asked.map((l) => [l, 0]));
   for (const n of notes) if (n.verdict === 'keep' && n.lens && n.lens in perLens && cited.has(n.noteId)) perLens[n.lens]++;
   const covered = asked.filter((l) => perLens[l] > 0);
-  return { asked, covered, ratio: ratio(covered.length, asked.length), perLens };
+  return { asked, covered, ratio: ratio(covered.length, asked.length), perLens, focus };
 }
 
 export interface Repetition {
@@ -263,7 +268,7 @@ export function scoreRun(data: RunData): RunScore {
     noteUsage: noteUsage(data.notes, data.report),
     dangling: danglingCitations(data.notes, data.factIds, data.report),
     diversity: sourceDiversity(data.notes, data.report),
-    lens: lensCoverage(lensesAsked(data), data.notes, data.report),
+    lens: lensCoverage(lensesAsked(data), data.notes, data.report, focusOf(data.run.focus)),
     repetition: repetition(data.report),
     size: sizeAndCost(data),
   };

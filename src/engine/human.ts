@@ -167,7 +167,7 @@ function topicsOf(question: string): Topic[] {
 }
 
 const STOP = new Set('the and for you your are what which how does that this with from have has not can will would should about into our their they them was were there then than when who whom why any all more most some such only also very just like use used using'.split(' '));
-function tokens(s: string): Set<string> {
+export function tokens(s: string): Set<string> {
   return new Set(
     s
       .toLowerCase()

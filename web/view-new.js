@@ -1,5 +1,5 @@
 // NEW RESEARCH: one large task field, three depth choices, one call to action, recent reports.
-import { h, icon, link, api, store, subscribe, activeRun, hasReport, runTitle, fmtDate, fmtDuration, runDuration, refreshRuns, refreshModel, refreshProviders, refreshSettings, headline, stateBox, confirmDialog, DEPTHS, activeProvider, activeModel, providerInfo, providerLabel, isCloud, cloudNotice } from './core.js';
+import { h, icon, link, api, store, subscribe, activeRun, hasReport, runTitle, fmtDate, fmtDuration, runDuration, refreshRuns, refreshModel, refreshProviders, refreshSettings, headline, stateBox, confirmDialog, DEPTHS, FOCUS_LENSES, cleanFocus, activeProvider, activeModel, providerInfo, providerLabel, isCloud, cloudNotice } from './core.js';
 import { modelName } from './model.js';
 import { recommendationCard, cardKey, refreshHardware } from './recommend.js';
 
@@ -106,6 +106,35 @@ function build() {
   depth.append(cards);
   f.depth = depth;
 
+  // research focus: which angles to go deeper on and which to keep brief. A lens is in at most one row; the last choice is remembered.
+  const focus = h('fieldset', 'focus');
+  focus.append(h('legend', 'label', 'Focus'));
+  const focusHelp = h('p', 'help', 'Optional. Pick what you care most about and what the team can skim. Everything else gets normal attention.');
+  focusHelp.id = 'focus-help';
+  focus.setAttribute('aria-describedby', 'focus-help');
+  focus.append(focusHelp);
+  f.focusState = loadFocus();
+  f.focusChips = {};
+  for (const [mode, label] of [['more', 'Go deeper on'], ['less', 'Keep brief']]) {
+    const row = h('div', 'focus-row');
+    const lab = h('span', 'focus-label', label);
+    lab.id = 'focus-' + mode;
+    const group = h('div', 'chips');
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-labelledby', lab.id);
+    for (const [id, name] of FOCUS_LENSES) {
+      const c = h('button', 'chip', name);
+      c.type = 'button';
+      c.setAttribute('aria-pressed', String(f.focusState[id] === mode));
+      c.addEventListener('click', () => toggleFocus(id, mode));
+      f.focusChips[mode + ':' + id] = c;
+      group.append(c);
+    }
+    row.append(lab, group);
+    focus.append(row);
+  }
+  f.focus = focus;
+
   const adv = h('details', 'advanced');
   adv.append(h('summary', '', 'Advanced'));
   const advBody = h('div', 'advanced-body');
@@ -162,7 +191,7 @@ function build() {
   msg.hidden = true;
   f.msg = msg;
 
-  fm.append(field, ctxField, depth, adv, note, actions, msg);
+  fm.append(field, ctxField, depth, focus, adv, note, actions, msg);
   wrap.append(fm);
 
   const recent = h('section', 'recent');
@@ -173,6 +202,21 @@ function build() {
   root.replaceChildren(wrap);
   f.h1 = h1;
   form = f;
+}
+
+const FOCUS_KEY = 'woa.focus';
+
+function loadFocus() {
+  try { return cleanFocus(JSON.parse(localStorage.getItem(FOCUS_KEY) || 'null')) || {}; } catch { return {}; }
+}
+
+/** Choosing a lens in one row takes it out of the other; choosing it again clears it. */
+function toggleFocus(id, mode) {
+  const st = form.focusState;
+  if (st[id] === mode) delete st[id];
+  else st[id] = mode;
+  for (const m of ['more', 'less']) for (const [lens] of FOCUS_LENSES) form.focusChips[m + ':' + lens].setAttribute('aria-pressed', String(st[lens] === m));
+  try { localStorage.setItem(FOCUS_KEY, JSON.stringify(st)); } catch { /* private mode: the choice just is not remembered */ }
 }
 
 function numField(label, id, min, max, val) {
@@ -323,6 +367,8 @@ async function start() {
   const body = { task, depth: selectedDepth() };
   const context = form.context.value.trim();
   if (context) body.context = context;
+  const focus = cleanFocus(form.focusState);
+  if (focus) body.focus = focus;
   if (form.adv.open) {
     if (form.intake.value !== '') body.intakeWaitSec = Math.max(0, Math.min(600, parseInt(form.intake.value, 10) || 0));
     body.maxRounds = Math.max(1, parseInt(form.rounds.value, 10) || DEPTHS[body.depth].rounds);

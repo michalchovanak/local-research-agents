@@ -130,6 +130,28 @@ Rules, all enforced by the engine (not only requested from the model):
   lenses cannot score 8 or more (the score is capped at 7 and the uncovered lenses are
   added to `missing` as answerable questions), in the same way a report that cites
   fewer than 4 distinct notes cannot.
+- Research focus (`focus`, optional per run): an object lens id -> `"more"` or `"less"`; a lens that is absent is normal. Validated by
+  `POST /api/runs` (unknown lens id or any other value: `400`; an empty object or `null` means no focus), stored in `run.json`, returned by
+  `GET /api/runs` and `GET /api/runs/:id`, announced in `run.started.data.focus` and carried into a continued run. A run without a focus
+  behaves exactly as described elsewhere in this document. With a focus:
+  - `more`: the first plan and every replan give the lens at least 2 questions per round (the engine adds templated ones when the editor
+    wrote fewer) and those questions ask for the newest developments: new releases, launches, what changed in the last 12 months, named
+    products and people. The section writer gives such a lens the most room (up to 3 paragraphs).
+  - `less`: at most 1 question in round 1 and none in later rounds. Questions that the requester's own comments add are injected after
+    this step and are never cut. The writer covers the lens in one short paragraph at most.
+  - A `less` lens is never counted as missing: `coverageOf`-based gates ignore it (`underCovered`, `uncoveredLenses`, the "Lens not covered"
+    gate reason, the uncovered-lens template questions of the judge step, the `uncovered` list given to the replan and to the writer of
+    "What we could not find out"); `MIN_LENSES_FOR_HIGH_SCORE` counts only the other lenses and is at most their number. The judge prompt
+    states the focus and must not list a gap in such a lens or lower the score for it, and the editor's and judge's questions to the
+    requester never ask about it. The focus reaches the prompts as plain sentences (`focusBlock` in `roles.ts`).
+  - `src/eval` computes lens coverage over the lenses that are not `less` for that run and says so in the score output.
+- Gaps the team gives up on (`src/engine/gaps.ts`): the judge's `missing` items are remembered between rounds. An item that was researched
+  in 2 rounds (`GIVE_UP_AFTER`) without a new `keep` note that contains at least half of its significant words is not asked again: it is
+  removed from the list that goes to the editor, the requester questions and the writer, it is listed in "What we could not find out"
+  as searched for without result, the judge is told ("searched for in two rounds without a usable result; do not list again, do not lower
+  the score") and the editor says why in the feed (`agent.said`: "I am not asking for this again: ..."). Items are matched across rounds with
+  `sameQuestion` (`human.ts`), so a reworded item keeps its count; engine gate reasons are not items. A requester comment that asks for
+  the same thing again is a new research question and is not blocked.
 - Dates: every agent prompt carries today's date from the system clock ("Today's date
   is <ISO date>; the current year is <year>."). Scouts search with the current or the
   previous year and prefer sources of the last ~18 months; the engine removes any year two or more
@@ -337,6 +359,9 @@ contexts of the requests in flight must fit into it (32768 tokens by default), a
      `stripNotFoundSentences` removes them from every other section and the recommendation, with their citations; a
      trailing ", though ... not known ..." clause is cut and the fact in front stays; an emptied paragraph or list item is
      dropped and numbered lists are renumbered. The pass is not applied to "What we could not find out".
+   - *The team picks.* When the task is about options (tools, approaches, technologies), item 1 of the recommendation names the ONE
+     option the team would choose for this requester and why, in one sentence, before anything else; it must be an option that a cited note
+     describes (prompt rule in `editorRecommendSystem`; the existing rules, no invented deadlines and citations, still apply).
    - *Recommendation length.* 4 to 6 numbered items, each at most 4 sentences (`REC_MAX_SENTENCES`): the action, why (the one or
      two strongest cited facts), the concrete first step. When an item is longer the engine makes ONE shortening call
      (`recommend` with `opts.shorten`, naming the items); the shorter text is used only when it has fewer surplus sentences,
@@ -461,7 +486,7 @@ caused by one agent.
 
 | type | agent | data |
 |---|---|---|
-| `run.started` | – | `{ task, maxRounds, maxMinutes, mock, model, agents: [{id,name,role,color}], parallel, human, intakeWaitSec?, continuedFrom? }` (`parallel` = `WOA_PARALLEL`, additive; absent in older logs = strictly sequential; `human` = `{ id: "human", name }`, additive, the human is not in `agents`) |
+| `run.started` | – | `{ task, maxRounds, maxMinutes, mock, model, agents: [{id,name,role,color}], parallel, human, intakeWaitSec?, continuedFrom?, focus? }` (`parallel` = `WOA_PARALLEL`, additive; absent in older logs = strictly sequential; `human` = `{ id: "human", name }`, additive, the human is not in `agents`) |
 | `round.started` | – | `{ round, questions: string[], lenses: string[] }` (`lenses[i]` is the lens id of `questions[i]`) |
 | `agent.moved` | yes | `{ to: Place }` |
 | `agent.status` | yes | `{ text }` short "what I am doing now" line, max 80 chars |
@@ -518,7 +543,7 @@ Clients must ignore unknown event types and unknown fields in `data`.
   "maxRounds": 6, "maxMinutes": 480, "mock": false, "model": "...",
   "round": 2, "lastScore": 5, "eventCount": 143,
   "depth": null, "title": null, "noteCount": 0, "usableNoteCount": 0, "pagesRead": 0, "reportChars": 0,
-  "context": null, "intakeWaitSec": 120,
+  "context": null, "intakeWaitSec": 120, "focus": { "technology": "more", "economics": "less" },
   "provider": "local" | "openai" | "gemini" | "anthropic" | "mock" | null,
   "usage": { "inputTokens": 0, "outputTokens": 0, "calls": 0 } }
 ```
@@ -583,7 +608,7 @@ All JSON unless noted. Errors: `{ "error": "message" }` with a 4xx/5xx status.
 | `PUT /api/settings` | `{ settings: { KEY: value \| null, ... } }` | The same snapshot after writing. All values are validated first and nothing is written if one is wrong: `400` for an unknown key or a bad value, `409` for a setting locked by the environment or while a run is active, `403` foreign origin, `405` other methods. `null` puts a setting back to its default (the line leaves the file) |
 | `POST /api/shutdown` | | `202 { ok, stopping }`; managed mode only (`409` otherwise); `403` for a foreign `Origin` |
 | `GET /api/runs` | | `Run[]`, newest first |
-| `POST /api/runs` | `{ task, depth?, maxRounds?, maxMinutes?, mock?, context?, intakeWaitSec? }` | `201 Run`; `409` if a run is active; `400` if task empty or `depth` is not one of the presets. `depth` presets: `quick` = 2 rounds / 45 min, `standard` = 4 / 150, `overnight` = 8 / 480; explicit `maxRounds` / `maxMinutes` win; without `depth` the defaults are 6 / 480 and `depth` is `null` |
+| `POST /api/runs` | `{ task, depth?, maxRounds?, maxMinutes?, mock?, context?, intakeWaitSec?, focus? }` | `201 Run`; `409` if a run is active; `400` if task empty, `depth` is not one of the presets, or `focus` is not an object of lens id -> `"more"` | `"less"`. `depth` presets: `quick` = 2 rounds / 45 min, `standard` = 4 / 150, `overnight` = 8 / 480; explicit `maxRounds` / `maxMinutes` win; without `depth` the defaults are 6 / 480 and `depth` is `null` |
 | `GET /api/runs/:id` | | `Run` |
 | `POST /api/runs/:id/stop` | | `Run` |
 | `DELETE /api/runs/:id` | | `200 { ok: true, id }` after removing the run's folder. `403` for a foreign `Origin` / `Sec-Fetch-Site: cross-site\|same-site` (same check as `/api/shutdown`), `400` for an id that does not match `YYYYMMDD-HHMMSS-xxxx`, `404` if unknown, `409` if the run is active |

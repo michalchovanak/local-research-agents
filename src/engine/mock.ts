@@ -1,7 +1,7 @@
 // Deterministic fake provider: no network, no model. Emits the same events as a real run.
 // WOA_MOCK_SPEED scales the pauses (default 1 = 300-900 ms per step; tests use a tiny value).
 
-import { LENS_HEADINGS, LENS_IDS, lensesCited, templateQuestion, underCovered } from './lenses.ts';
+import { LENS_HEADINGS, LENS_IDS, activeLenses, freshQuestion, lensesCited, templateQuestion, underCovered } from './lenses.ts';
 import type { Ctx, Provider, Question, Review, SourceType } from './types.ts';
 import type { RawAsked, RawTriage } from './human.ts';
 
@@ -64,14 +64,17 @@ export function createMockProvider(): Provider {
         economics: `What do costs, prices and measured savings look like for "${t}"?`,
         risks: `What failures, limits and counter-arguments are documented for "${t}"?`,
       };
-      return LENS_IDS.map((lens) => ({ text: asks[lens], lens }));
+      // the requester's focus: a lens to go deeper on gets a second question about the newest developments, a lens to keep brief keeps one
+      return LENS_IDS.flatMap((lens): Question[] => (ctx.focus?.[lens] === 'more' ? [{ text: asks[lens], lens }, freshQuestion(lens, ctx.task, 1)] : [{ text: asks[lens], lens }]));
     },
 
     async next(ctx, input) {
       ctx.status('editor', 'Planning the next questions');
       await pause(ctx);
-      const out: Question[] = underCovered(input.coverage).map((lens) => templateQuestion(lens, ctx.task));
-      input.missing.forEach((m, i) => out.push({ text: m, lens: LENS_IDS[(ctx.round + i) % LENS_IDS.length] }));
+      const out: Question[] = underCovered(input.coverage, ctx.focus).map((lens) => templateQuestion(lens, ctx.task));
+      const pick = activeLenses(ctx.focus);
+      input.missing.forEach((m, i) => out.push({ text: m, lens: pick[(ctx.round + i) % pick.length] }));
+      for (const [lens, mode] of Object.entries(ctx.focus ?? {})) if (mode === 'more') out.push(freshQuestion(lens, ctx.task, ctx.round));
       // open threads (notes the report left out): one extra question about the first one, so the next round visibly picks it up
       if (input.threads?.length && out.length < 6) out.push({ text: `Which independent source confirms or extends this open thread: ${input.threads[0].replace(/\s+/g, ' ').slice(0, 90)}?`, lens: LENS_IDS[ctx.round % LENS_IDS.length] });
       return out.slice(0, 6);

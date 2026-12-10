@@ -37,6 +37,7 @@ export function initialState() {
   return {
     runId: null,
     task: '',
+    focus: null, // run.started.focus: { lens: 'more' | 'less' } or null
     status: 'idle', // idle | running | finished
     reason: null,
     message: null,
@@ -169,6 +170,7 @@ function reduce(state, ev) {
       s.agents = agents;
       s.agentStates = freshAgentStates(agents);
       s.task = str(d.task, 2000);
+      s.focus = d.focus && typeof d.focus === 'object' && !Array.isArray(d.focus) ? d.focus : null;
       s.status = 'running';
       s.reason = null;
       s.message = null;

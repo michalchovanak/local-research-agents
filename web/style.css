@@ -1125,6 +1125,12 @@ html[data-shell="mac"] .side-inner { padding: 52px 12px 12px; border-radius: 18p
 @media (prefers-reduced-motion: reduce) { .rec-bar::-webkit-progress-value { transition: none; } }
 
 
+/* research focus on the new-research form: two rows of toggle chips over the six lenses */
+.focus { border: 0; margin: 0; padding: 0; min-width: 0; display: grid; gap: 10px; }
+.focus legend { padding: 0; margin-bottom: 2px; }
+.focus-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.focus-label { flex: none; min-width: 96px; font: 500 var(--fs-ui) / 1.3 var(--font); color: var(--text-secondary); }
+
 /* ---------- the person in the loop: context, Your desk, comments ---------- */
 
 .label-opt { margin-left: 6px; padding: 1px 8px; border-radius: var(--r-full); background: var(--ctl); font: 500 var(--fs-caption) / 1.4 var(--font); color: var(--text-secondary); }

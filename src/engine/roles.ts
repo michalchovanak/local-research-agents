@@ -1,6 +1,7 @@
 // System prompts per role. Every prompt carries the same safety + language preamble and today's date.
 
-import { lensList } from './lenses.ts';
+import { LENS_PLAIN, lensList, lensesWith } from './lenses.ts';
+import type { Focus } from './lenses.ts';
 import { NOT_FOUND_HEADING } from './compose.ts';
 import type { HumanView } from './human.ts';
 
@@ -39,6 +40,12 @@ function common(now: Date): string {
 const LENS_RULES =
   `Research lenses (every run must cover all of them):\n${lensList()}\n` +
   `Each question carries exactly one lens id.`;
+
+/** how the editor treats the requester's research focus, when the user message states one */
+const FOCUS_RULES =
+  `When the user message states the requester's research focus: for a lens to go deeper on, write at least 2 questions per round, and make them ask for the newest developments ` +
+  `(new releases, launches, what changed in the last 12 months, named products and people); for a lens to keep brief, write at most 1 question in the first round and none later, ` +
+  `and never count it as missing.`;
 
 /** engine-side naming rules for the editor's questions */
 export const NAMED_RULES =
@@ -115,6 +122,7 @@ export function editorPlanSystem(now: Date = new Date()): string {
     `${common(now)}\n\nRole: editor. Split the task into 6 to 8 specific research questions, each tagged with one lens, with at least one question per lens. ` +
     `Do not split the task only by its own sub-topics: the lenses make sure the research looks at what leaders really do, what studies show, what is new, what is forecast, what it costs, and what can go wrong. ` +
     `${LENS_RULES}\n${NAMED_RULES}\n${ANSWERABLE} Each question is short and concrete and written in the language of the task. ` +
+    `${FOCUS_RULES} ` +
     `Reply with JSON only: a JSON array of {"lens": "<lens id>", "question": "..."}.`
   );
 }
@@ -126,7 +134,7 @@ export function editorNextSystem(now: Date = new Date()): string {
     `Give priority to lenses with fewer than 2 kept notes. Turn leads into questions about the primary source ("what does <name> say or publish about ..."). ` +
     `Turn the judge's items into answerable questions, and silently drop any item that nobody can answer from public sources that exist today (guarantees about the future, confirmed future prices, internal data); the report will state such limits instead. ` +
     `If you are given an earlier question for a lens that still has no kept note, do not repeat it: try another angle, such as named reports, named analysts, or a different source type. ` +
-    `Write 4 to 8 questions.\n${LENS_RULES}\n${NAMED_RULES}\n${ANSWERABLE} ` +
+    `Write 4 to 8 questions.\n${LENS_RULES}\n${NAMED_RULES}\n${ANSWERABLE} ${FOCUS_RULES} ` +
     `Reply with JSON only: a JSON array of {"lens": "<lens id>", "question": "..."}.`
   );
 }
@@ -183,6 +191,7 @@ export function editorOutlineSystem(now: Date = new Date()): string {
     `Give a specific title and 5 to 8 sections, each {"heading", "noteIds"} with ids taken from the list; a note goes in one section. ` +
     `Follow the lens order where it makes sense (what leaders do, what research says, what is new, what is forecast, what it costs and returns, what can go wrong). ` +
     `The last section is always "${NOT_FOUND_HEADING}" (it may have no notes). ` +
+    `When the user message states the requester's research focus, give the lenses to go deeper on the most sections and notes and put them first; fold the lenses to keep brief into one short section. ` +
     `Reply with JSON only: {"title": "...", "sections": [{"heading": "...", "noteIds": ["n001"]}]}`
   );
 }
@@ -204,7 +213,9 @@ export function editorSectionSystem(now: Date = new Date(), heading: string = ''
 export function editorRecommendSystem(now: Date = new Date(), withRequester = false): string {
   return (
     `${common(now)}\n\nRole: editor. Recommendation. From the finished sections, write what to do, as 4 to 6 numbered steps ("1. ...") in priority order, in ordinary words a newcomer understands. ` +
-    `Each step has AT MOST 4 sentences: (1) the action, (2) why, using only the one or two strongest cited facts, (3) the concrete first step (who does what, starting this week). ` +
+    `Each step has AT MOST 4 sentences: (1) the action, (2) why, using only the one or two strongest cited facts, (3) the concrete first step (who does what). Never add a deadline or a time phrase such as "this week", "today" or "immediately" unless the requester gave one. ` +
+    `When the task is about options (tools, approaches, technologies), step 1 starts by naming the ONE option the team would choose for this requester and why, in one sentence, before anything else: ` +
+    `pick a single option that a cited note describes, cite that note in the sentence, and do not list several options or say "it depends" there. Later steps may then say how to start with it and what to check. ` +
     `Do not list every fact from the sections; leave out the rest. Each step cites notes already cited in the sections. ` +
     `${HEDGE} ${futureRule(now)} ${NOT_FOUND_RULE} ${withRequester ? REQUESTER_WRITING_RULES : ''}Reply with the recommendation text only.`
   );
@@ -227,7 +238,7 @@ export function readerSystem(now: Date = new Date()): string {
   );
 }
 
-export function judgeSystem(now: Date = new Date(), withRequester = false): string {
+export function judgeSystem(now: Date = new Date(), withRequester = false, opts: { focus?: Focus | null; gaveUp?: boolean } = {}): string {
   return (
     `${common(now)}\n\nRole: judge. Score how well the report answers the task from 0 (useless) to 10 (complete, well supported, ready to use). ` +
     `Check: the recommendation comes first, as steps in priority order; the text is plain for a newcomer; specific tools, prices and numbers are named; ` +
@@ -235,6 +246,8 @@ export function judgeSystem(now: Date = new Date(), withRequester = false): stri
     `Score down vague or padded writing, filler, hype, rhetorical questions, and any claim that has no citation or that the notes do not support. ` +
     `Also score breadth: the report should draw on the research lenses (what leaders do, studies, new technology, forecasts, costs and returns, risks). ` +
     `A report that cites fewer than 4 distinct notes must not score 8 or more, and neither must a report that draws on fewer than 4 of the 6 lenses. ` +
+    (opts.focus ? `The user message states the requester's research focus. Never list a gap in a lens the requester wants kept brief, never lower the score because such a lens is thin or missing, and do not count it in the breadth rule (the other lenses are enough). Reward depth and the newest developments in the lenses the requester wants to go deeper on. ` : '') +
+    (opts.gaveUp ? `The user message lists items the team searched for in two rounds without a usable result. The report states them as not found: never list them again and never lower the score for them. ` : '') +
     (withRequester ? `The user message may state what the requester told us about their situation: also score down a report that ignores it or is not tailored to it, and a report that presents it as evidence about the world. ` : '') +
     `Then list what is still missing as concrete research questions. Each item must be answerable from public sources that exist today. ` +
     `Never ask for guarantees about the future, for confirmed future prices, for which products will still be operating later, or for internal data nobody publishes; ` +
@@ -274,6 +287,36 @@ export function requesterBlock(v: HumanView | null | undefined): string {
     );
   }
   return parts.join('\n\n') + '\n\n';
+}
+
+/**
+ * The requester's research focus as plain sentences for a prompt; empty when there is none (so a run without a focus prompts
+ * exactly as before). Lens ids are written in their plain words.
+ */
+export function focusBlock(focus: Focus | null | undefined): string {
+  const more = lensesWith(focus, 'more');
+  const less = lensesWith(focus, 'less');
+  if (!more.length && !less.length) return '';
+  const names = (ls: string[]) => ls.map((l) => `${LENS_PLAIN[l]} (lens ${l})`).join('; ');
+  const lines: string[] = [];
+  if (more.length) lines.push(`The requester wants to go deeper on: ${names(more)}. Ask at least 2 questions per round for each, about the newest developments (new releases, launches, what changed in the last 12 months, named products and people), and give them the most room in the report.`);
+  if (less.length) lines.push(`The requester wants these kept brief: ${names(less)}. Ask at most 1 question in the first round and none later (unless the requester's comments ask for it), never list them as a gap or as missing, never ask the requester about them, and cover them in one short paragraph at most.`);
+  return `Research focus chosen by the requester (follow it):\n${lines.map((l) => `- ${l}`).join('\n')}\n\n`;
+}
+
+/** The items the team stopped chasing, for the judge and the writer of "What we could not find out". */
+export function gaveUpBlock(items: string[] | undefined): string {
+  if (!items?.length) return '';
+  return `Items the team searched for in two rounds without a usable result (the report states them under "${NOT_FOUND_HEADING}"; do not list them as missing again and do not lower the score for them):\n${items.slice(0, 8).map((i) => `- ${i}`).join('\n')}\n\n`;
+}
+
+/** One line for the writer of a section: how much room it gets, by the lenses of its notes. Empty without a matching focus. */
+export function sectionFocusLine(focus: Focus | null | undefined, lenses: (string | null)[]): string {
+  const ls = lenses.filter((l): l is string => !!l);
+  if (!focus || !ls.length) return '';
+  if (ls.some((l) => focus[l] === 'more')) return `The requester wants depth here: this section gets the most room (up to 3 paragraphs). Lead with the newest developments (new releases, launches, what changed in the last 12 months) and name products and people.\n\n`;
+  if (ls.every((l) => focus[l] === 'less')) return `The requester wants this kept brief: write one short paragraph at most.\n\n`;
+  return '';
 }
 
 /** Rules for writers when a requester block is present. */

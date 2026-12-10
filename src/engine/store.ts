@@ -8,6 +8,7 @@ import { SOURCE_TYPES } from './types.ts';
 import { RunAbort } from './abort.ts';
 import type { DepthPreset, EventType, FinishReason, Note, Run, SourceType, Verdict, WoaEvent } from './types.ts';
 import { HumanState, WEAK_FLAGGED } from './human.ts';
+import type { Focus } from './lenses.ts';
 import { annotationCount } from './annotations.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -162,7 +163,7 @@ export function titleOfReport(text: string): string | null {
   return m ? m[1].trim() || null : null;
 }
 
-export function createRun(o: { task: string; maxRounds: number; maxMinutes: number; mock: boolean; model: string; provider?: string; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string }): RunHandle {
+export function createRun(o: { task: string; maxRounds: number; maxMinutes: number; mock: boolean; model: string; provider?: string; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null }): RunHandle {
   const id = newId();
   const run: Run = {
     id,
@@ -189,6 +190,7 @@ export function createRun(o: { task: string; maxRounds: number; maxMinutes: numb
     context: o.context ?? null,
     intakeWaitSec: o.intakeWaitSec ?? 0,
     ...(o.continuedFrom ? { continuedFrom: o.continuedFrom } : {}),
+    ...(o.focus ? { focus: o.focus } : {}),
   };
   mkdirSync(join(runDir(id), 'drawer'), { recursive: true });
   const h = new RunHandle(run);

@@ -1,5 +1,6 @@
 // Turns scores into rows, a compact table and a side-by-side comparison. Pure.
 
+import { lensesWith } from '../engine/lenses.ts';
 import type { RunScore } from './metrics.ts';
 
 export type Unit = 'ratio' | 'count' | 'chars' | 'minutes' | 'score';
@@ -35,7 +36,7 @@ export function rowsOf(s: RunScore): Row[] {
     row('dangling', 'Dangling citations', 'count', s.dangling.count, `${s.dangling.count} of ${s.dangling.citations} (${s.dangling.missing.length} missing id, ${s.dangling.rejected.length} rejected)`, 'lower'),
     row('diversity.hosts', 'Distinct hosts cited', 'count', s.diversity.hosts, `${s.diversity.hosts} hosts, ${s.diversity.citedNotes} cited notes`, 'higher'),
     row('diversity.top', 'Share of citations to the top host', 'ratio', s.diversity.topHostShare, s.diversity.topHost ? `${pct(s.diversity.topHostShare)} (${s.diversity.topHost})` : '-', 'lower'),
-    row('lens', 'Lens coverage', 'ratio', s.lens.ratio.value, frac(s.lens.ratio.value, s.lens.ratio.n, s.lens.ratio.d), 'higher'),
+    row('lens', s.lens.focus ? 'Lens coverage (lenses kept brief not counted)' : 'Lens coverage', 'ratio', s.lens.ratio.value, frac(s.lens.ratio.value, s.lens.ratio.n, s.lens.ratio.d), 'higher'),
     row('repetition', 'Repetition (sentences repeated)', 'ratio', s.repetition.share, frac(s.repetition.share, s.repetition.repeated, s.repetition.sentences), 'lower'),
     row('repetition.sections', 'Repetition outside the recommendation', 'ratio', s.repetition.betweenSections.share, frac(s.repetition.betweenSections.share, s.repetition.betweenSections.repeated, s.repetition.betweenSections.sentences), 'lower'),
   ];
@@ -84,6 +85,7 @@ export function renderRun(s: RunScore): string {
   if (s.dangling.missing.length || s.dangling.rejected.length) lines.push(`  dangling: missing ${s.dangling.missing.join(' ') || '-'}; rejected ${s.dangling.rejected.join(' ') || '-'}`);
   if (s.diversity.bySourceType) lines.push(`  cited notes by source type: ${Object.entries(s.diversity.bySourceType).map(([k, v]) => `${k} ${v}`).join(', ')}`);
   lines.push(`  lenses asked ${s.lens.asked.join(' ')}; with a cited kept note: ${s.lens.covered.join(' ') || 'none'}`);
+  if (s.lens.focus) lines.push(`  research focus: deeper on ${lensesWith(s.lens.focus, 'more').join(' ') || 'none'}; kept brief and not counted: ${lensesWith(s.lens.focus, 'less').join(' ') || 'none'}`);
   if (s.precision) {
     const p = s.precision;
     lines.push(`  precision: judged ${p.sampled} of ${p.pool} cited sentences with ${p.provider}/${p.model} (seed ${p.seed}); unreadable ${p.unreadable}, failed ${p.failed}`);

@@ -158,9 +158,10 @@ export function isGateReason(m: string): boolean {
 }
 
 /** Deterministic text for "What we could not find out" when no note is assigned to it. */
-export function notFoundText(missing: string[], uncovered: string[], assumptions: string[] = []): string {
+export function notFoundText(missing: string[], uncovered: string[], assumptions: string[] = [], gaveUp: string[] = []): string {
   const qs = missing.filter((m) => m.trim() && !isGateReason(m)).slice(0, 6);
   const parts: string[] = [];
+  if (gaveUp.length) parts.push('The team searched for these in two rounds and found no usable source, so it stopped asking:\n\n' + gaveUp.slice(0, 8).map((q) => `- ${q.replace(/\s+/g, ' ').trim()}`).join('\n'));
   if (uncovered.length) parts.push(`No usable source has been found yet for: ${uncovered.map((l) => LENS_HEADINGS[l] ?? l).join('; ')}.`);
   if (qs.length) parts.push('The research has not answered these questions yet:\n\n' + qs.map((q) => `- ${q.replace(/\s+/g, ' ').trim()}`).join('\n'));
   if (assumptions.length) parts.push('We worked with these assumptions because you have not answered the questions yet:\n\n' + assumptions.map((a) => `- ${a.replace(/\s+/g, ' ').trim()}`).join('\n'));
@@ -246,7 +247,7 @@ async function writeSection(env: ComposeEnv, o: OutlineSection, byId: Map<string
   const base = { heading: o.heading, noteIds: o.noteIds };
   if (!notes.length) {
     ctx.sectionEvent({ ...base, cached: false });
-    return { ...base, text: nf ? notFoundText(input.missing, input.uncovered, input.assumptions ?? []) : EMPTY_SECTION, source: 'static', key: null };
+    return { ...base, text: nf ? notFoundText(input.missing, input.uncovered, input.assumptions ?? [], input.gaveUp ?? []) : EMPTY_SECTION, source: 'static', key: null };
   }
   const hintKey = (extra?.hints ?? []).map((h) => `moderator ${h.noteId} ${h.kind}: ${h.reason}`);
   const key = nf ? null : sectionKey(o.heading, notes, [...(ctx.human?.()?.instructionsFor(o.heading) ?? []), ...hintKey]);
@@ -261,7 +262,7 @@ async function writeSection(env: ComposeEnv, o: OutlineSection, byId: Map<string
   const ids = new Set(notes.map((n) => n.noteId));
   const text = await attempt(
     `section "${o.heading}"`,
-    () => p.section(ctx, { heading: o.heading, notes, ...(extra ? { hints: extra.hints } : {}), ...(nf ? { missing: input.missing.filter((m) => !isGateReason(m)), uncovered: input.uncovered, assumptions: input.assumptions ?? [] } : {}) }),
+    () => p.section(ctx, { heading: o.heading, notes, ...(extra ? { hints: extra.hints } : {}), ...(nf ? { missing: input.missing.filter((m) => !isGateReason(m)), uncovered: input.uncovered, assumptions: input.assumptions ?? [], gaveUp: input.gaveUp ?? [] } : {}) }),
     (t) => t.length >= 20 && [...citedIds(t)].some((id) => ids.has(id)) && (extra?.mustCite ?? []).every((id) => citedIds(t).has(id)),
     (t) => polishSection(t, o.heading),
   );

@@ -162,7 +162,7 @@ function buildScript(task, o) {
     ev('report.updated', 'editor', { version: v, chars: text.length });
   };
 
-  ev('run.started', null, { task, maxRounds: o.maxRounds, maxMinutes: o.maxMinutes, mock: o.mock, model: o.prov ? o.prov.model : 'fixture-model-7b', provider: o.prov ? o.prov.provider : o.mock ? 'mock' : 'local', agents: AGENTS, human: { id: 'human', name: 'You' } });
+  ev('run.started', null, { task, maxRounds: o.maxRounds, maxMinutes: o.maxMinutes, mock: o.mock, model: o.prov ? o.prov.model : 'fixture-model-7b', provider: o.prov ? o.prov.provider : o.mock ? 'mock' : 'local', agents: AGENTS, human: { id: 'human', name: 'You' }, ...(o.focus ? { focus: o.focus } : {}) });
 
   // ---- the person: context at the start, questions before the team starts (it waits a little, then goes on by itself) ----
   const facts = factsOf(o.context);
@@ -421,10 +421,18 @@ function step(run) {
   return false;
 }
 
+/** { lens: 'more' | 'less' } with valid entries only, else null (the real server answers 400 for a bad one) */
+function focusOf(f) {
+  if (!f || typeof f !== 'object' || Array.isArray(f)) return null;
+  const out = {};
+  for (const k of ['practice', 'research', 'technology', 'forecast', 'economics', 'risks']) if (f[k] === 'more' || f[k] === 'less') out[k] = f[k];
+  return Object.keys(out).length ? out : null;
+}
+
 function createRun(task, o) {
   const id = newId();
   const run = {
-    meta: { id, task, status: 'running', reason: null, startedAt: new Date().toISOString(), finishedAt: null, maxRounds: o.maxRounds, maxMinutes: o.maxMinutes, mock: o.mock, model: o.prov ? o.prov.model : 'fixture-model-7b', provider: o.prov ? o.prov.provider : o.mock ? 'mock' : 'local', usage: { inputTokens: 0, outputTokens: 0, calls: 0 }, round: 0, lastScore: null, eventCount: 0, title: null, depth: o.depth, noteCount: 0, usableNoteCount: 0, pagesRead: 0, reportChars: 0 },
+    meta: { id, task, ...(o.focus ? { focus: o.focus } : {}), status: 'running', reason: null, startedAt: new Date().toISOString(), finishedAt: null, maxRounds: o.maxRounds, maxMinutes: o.maxMinutes, mock: o.mock, model: o.prov ? o.prov.model : 'fixture-model-7b', provider: o.prov ? o.prov.provider : o.mock ? 'mock' : 'local', usage: { inputTokens: 0, outputTokens: 0, calls: 0 }, round: 0, lastScore: null, eventCount: 0, title: null, depth: o.depth, noteCount: 0, usableNoteCount: 0, pagesRead: 0, reportChars: 0 },
     events: [], notes: {}, report: '', subs: new Set(), timer: null, script: buildScript(task, o), idx: 0, instant: !!o.instant, instantBase: o.instantBase || 0,
     o, hold: null, human: { facts: [], questions: [], inputs: [], waiting: null, context: o.context || '', commentSeq: 0 },
   };
@@ -559,7 +567,7 @@ const server = http.createServer(async (req, res) => {
       const D = { quick: [2, 45], standard: [4, 150], overnight: [8, 480] }[b.depth] || [6, 480];
       if (b.context != null && (typeof b.context !== 'string' || b.context.length > 2000)) return json(res, 400, { error: 'context must be a string of at most 2000 characters' });
       if (b.intakeWaitSec != null && !(Number.isFinite(b.intakeWaitSec) && b.intakeWaitSec >= 0 && b.intakeWaitSec <= 600)) return json(res, 400, { error: 'intakeWaitSec must be between 0 and 600' });
-      const run = createRun(task, { maxRounds: Number(b.maxRounds) || D[0], maxMinutes: Number(b.maxMinutes) || D[1], mock: !!b.mock, depth: b.depth, context: (b.context || '').trim(), intakeWaitSec: Number(b.intakeWaitSec) || 0, prov });
+      const run = createRun(task, { maxRounds: Number(b.maxRounds) || D[0], maxMinutes: Number(b.maxMinutes) || D[1], mock: !!b.mock, depth: b.depth, focus: focusOf(b.focus), context: (b.context || '').trim(), intakeWaitSec: Number(b.intakeWaitSec) || 0, prov });
       return json(res, 201, run.meta);
     }
   }

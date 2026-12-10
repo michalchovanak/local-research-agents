@@ -4,7 +4,9 @@ import { AGENTS } from './types.ts';
 import { namedAgents } from './config.ts';
 import type { Ctx, DepthPreset, FinishReason, Note, NoteInput, Provider, Question, ReaderResult, ToolOutcome } from './types.ts';
 import { RunAbort } from './abort.ts';
-import { DONE_SCORE, applyAcceptanceGate, coverageOf, ensureLensCoverage, finalizeNext, isUsable, rephraseForUncovered, uncoveredLenses } from './lenses.ts';
+import { DONE_SCORE, activeLenses, applyAcceptanceGate, coverageOf, ensureLensCoverage, finalizeNext, isUsable, rephraseForUncovered, shapeByFocus, uncoveredLenses } from './lenses.ts';
+import type { Focus } from './lenses.ts';
+import { GapTracker, giveUpLine } from './gaps.ts';
 import { appendGlossary, appendSources, cleanTerms, stripGlossaryCitations, stripSources } from './report.ts';
 import { assemble, buildDraft, dedupDoc, isGateReason, reviseSections } from './compose.ts';
 import type { ComposeEnv, DedupResult } from './compose.ts';
@@ -37,6 +39,16 @@ class RunCtx implements Ctx {
   /** aborted when one lane of concurrent work fails, so its siblings stop at their next call (and in-flight requests end) */
   private lanes = new AbortController();
   readonly signal: AbortSignal;
+  /** judge items that keep coming back without a new kept note (see gaps.ts) */
+  readonly gaps = new GapTracker();
+
+  get focus(): Focus | null {
+    return this.handle.run.focus ?? null;
+  }
+
+  get gaveUp(): string[] {
+    return this.gaps.gaveUp();
+  }
 
   constructor(handle: RunHandle) {
     this.handle = handle;
@@ -178,7 +190,8 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
   const h = ctx.handle;
   let questions: Question[] = [];
   const continued = !!h.run.continuedFrom;
-  let missing: string[] = continued ? lastJudgeMissing(h.run.continuedFrom!) : [];
+  const focus = ctx.focus;
+  let missing: string[] = continued ? ctx.gaps.update(lastJudgeMissing(h.run.continuedFrom!)) : [];
   const cache = readSectionCache(h.run.id);
   /** every question asked so far in this run (planned and follow-up), for the follow-up duplicate check */
   const asked: string[] = [];
@@ -202,15 +215,15 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     if (n === 1 && !continued) {
       ctx.status('editor', 'Splitting the task into questions');
       const raw = await p.plan(ctx);
-      questions = ensureLensCoverage(raw.map((q) => ({ text: q.text, lens: q.lens })), ctx.task);
+      questions = shapeByFocus(ensureLensCoverage(raw.map((q) => ({ text: q.text, lens: q.lens })), ctx.task, activeLenses(focus)), focus, ctx.task, true);
     } else {
       ctx.status('editor', 'Planning the next questions');
       const coverage = coverageOf(ctx.notes());
-      const none = uncoveredLenses(ctx.notes());
+      const none = uncoveredLenses(ctx.notes(), focus);
       const raw = await p.next(ctx, { missing, coverage, previous: questions, uncovered: none, ...(threads.length ? { threads } : {}) });
-      const next = finalizeNext(raw.map((q) => ({ text: q.text, lens: q.lens })), { missing, coverage }, ctx.task);
+      const next = finalizeNext(raw.map((q) => ({ text: q.text, lens: q.lens })), { missing, coverage, focus }, ctx.task);
       // lenses without a single kept note: never ask the same question again
-      questions = rephraseForUncovered(next, questions, none, ctx.task);
+      questions = shapeByFocus(rephraseForUncovered(next, questions, none, ctx.task), focus, ctx.task, false);
     }
     // the requester's own research questions ("verify", "question"): at most 3 a round, they are never cut by the cap
     questions = injectResearch(questions, h.human.takeResearch(3));
@@ -271,6 +284,10 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
       ctx.say('skeptic', lines.join('\n'));
     }
 
+    // an item the judge keeps asking for, researched in two rounds without a new kept note, is not asked again
+    const gone = ctx.gaps.recordRound(ctx.notes().filter((n) => ctx.roundNotes.includes(n.noteId) && n.verdict === 'keep'));
+    if (gone.length) ctx.say('editor', giveUpLine(gone));
+
     // 4. desk: editor (outline -> sections -> recommendation, then the engine assembles the markdown)
     ctx.checkpoint();
     // the requester's comments are read before the report is written
@@ -281,7 +298,7 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     const hv = ctx.human();
     const validIds = new Set([...ctx.notes().map((x) => x.noteId), ...hv.facts.map((f) => f.id)]);
     const env: ComposeEnv = { ctx, p, round, cache, saveCache: () => writeSectionCache(h, cache), facts: hv.facts };
-    const outlineInput = { missing: missing.filter((m) => !isGateReason(m)), uncovered: uncoveredLenses(ctx.notes()), assumptions: hv.assumptions.map((a) => a.assumption) };
+    const outlineInput = { missing: ctx.gaps.filterOpen(missing).filter((m) => !isGateReason(m)), uncovered: uncoveredLenses(ctx.notes(), focus), assumptions: hv.assumptions.map((a) => a.assumption), gaveUp: ctx.gaps.gaveUp() };
     const doc = await buildDraft(env, usable, outlineInput);
     let dedupShown = 0;
     const showDedup = (stage: 'draft' | 'moderated' | 'revised', d: DedupResult | undefined) => {
@@ -361,8 +378,8 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     ctx.move('judge', 'desk:judge');
     ctx.status('judge', 'Judging the report');
     const verdict = await p.judge(ctx, stripSources(text), questions);
-    const judged = [...verdict.missing];
-    const gate = applyAcceptanceGate({ score: verdict.score, missing: verdict.missing, round, notes: ctx.notes(), report: stripSources(text), lensesCovered: verdict.lensesCovered });
+    const judged = ctx.gaps.update([...verdict.missing]); // items given up in earlier rounds are dropped, rewordings keep their strikes
+    const gate = applyAcceptanceGate({ score: verdict.score, missing: judged, round, notes: ctx.notes(), report: stripSources(text), lensesCovered: verdict.lensesCovered, focus });
     verdict.score = gate.score;
     verdict.missing = gate.missing;
     let done = gate.done;
@@ -426,6 +443,7 @@ async function execute(h: RunHandle): Promise<void> {
     human: { id: HUMAN_ID, name: humanName() },
     ...(run.intakeWaitSec ? { intakeWaitSec: run.intakeWaitSec } : {}),
     ...(run.continuedFrom ? { continuedFrom: run.continuedFrom } : {}),
+    ...(run.focus ? { focus: run.focus } : {}),
   });
   if (run.continuedFrom) emitCarried(h, run.continuedFrom);
   else emitContext(h);
@@ -448,7 +466,7 @@ async function execute(h: RunHandle): Promise<void> {
   }
 }
 
-export function startRun(o: { model?: string; provider?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string }): RunHandle {
+export function startRun(o: { model?: string; provider?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null }): RunHandle {
   const mock = o.mock || process.env.WOA_MOCK === '1';
   const h = createRun({
     task: o.task,
@@ -461,6 +479,7 @@ export function startRun(o: { model?: string; provider?: string; task: string; m
     context: o.context ?? null,
     intakeWaitSec: o.intakeWaitSec ?? intakeWaitDefault(o.depth ?? null),
     continuedFrom: o.continuedFrom,
+    focus: o.focus ?? null,
   });
   if (o.continuedFrom) {
     // a continuation starts from the old drawer (notes with verdicts, flags and pins) and numbers its rounds on
