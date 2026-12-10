@@ -303,6 +303,11 @@ export class HumanState {
     switch (ev.type) {
       case 'round.started':
         this.round = Number(d.round) || this.round;
+        // a research question that this round asks is no longer waiting (so a replay of the events leaves exactly the unasked ones)
+        if (Array.isArray(d.questions) && this.research.length) {
+          const asked = new Set(d.questions.map(String));
+          this.research = this.research.filter((r) => !asked.has(r.text));
+        }
         return;
       case 'human.context':
         for (const f of Array.isArray(d.facts) ? d.facts : []) {
@@ -315,6 +320,8 @@ export class HumanState {
         this.questions = (Array.isArray(d.questions) ? (d.questions as HumanQuestion[]) : []).map((q) => ({ ...q, options: [...(q.options ?? [])] }));
         this.inputs = (Array.isArray(d.inputs) ? (d.inputs as HumanInput[]) : []).map((i) => ({ ...i, status: 'queued' as const }));
         this.instructions = (Array.isArray(d.instructions) ? (d.instructions as typeof this.instructions) : []).map((i) => ({ ...i }));
+        // research questions the old run accepted from comments but never got to ask
+        this.research = (Array.isArray(d.research) ? (d.research as ResearchItem[]) : []).filter((r) => r && typeof r.text === 'string' && r.text).map((r) => ({ ...r }));
         break;
       }
       case 'human.asked':

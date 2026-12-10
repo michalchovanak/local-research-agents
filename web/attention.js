@@ -6,7 +6,6 @@
 const shell = () => (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.woaAttention) || null;
 
 let openCount = 0;
-let baseTitle = '';
 const seen = new Set();
 
 /** Number of open questions of the running research (0 clears the badge). */
@@ -33,7 +32,6 @@ export function questionAsked(runId, id, who, question) {
 
 function paintTitle() {
   const t = document.title.replace(/^\(\d+\) /, '');
-  baseTitle = t;
   document.title = openCount ? `(${openCount}) ${t}` : t;
 }
 // the router sets the title on every navigation; put the number back

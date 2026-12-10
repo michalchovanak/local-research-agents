@@ -14,8 +14,6 @@ export const COLOURS = ['yellow', 'green', 'blue', 'pink'];
 export const LIMITS = { note: 5000, quote: 2000, context: 120, heading: 300, annotations: 500, reportNote: 20000, occurrence: 10000 };
 export const PREFIX_LEN = 48;
 export const SUFFIX_LEN = 48;
-/** quotes shorter than this are accepted, but a one-letter highlight is hardly an anchor */
-export const MIN_QUOTE = 1;
 
 const LOOSE = { '‘': "'", '’': "'", '‚': "'", '“': '"', '”': '"', '„': '"', '–': '-', '—': '-', '‑': '-', '−': '-', ' ': ' ' };
 

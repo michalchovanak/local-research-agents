@@ -7,19 +7,6 @@ import type { GlossaryTerm, Note } from './types.ts';
 export const GLOSSARY_HEADING = '## Terms explained';
 export const GLOSSARY_NOTE = "Explanations are the model's own and are not sourced.";
 
-const KNOWN_TITLES = [
-  'recommendation',
-  'what leaders are doing',
-  'what the research says',
-  'what is new',
-  'what is forecast',
-  'what it costs and returns',
-  'what can go wrong',
-  'what we could not find out',
-  'sources',
-  'terms explained',
-];
-
 const oneLine = (s: string) => s.replace(/\s+/g, ' ').trim();
 
 /** Removes a surrounding ``` code fence. */
@@ -102,62 +89,6 @@ export function appendGlossary(report: string, terms: GlossaryTerm[]): string {
   const list = cleanTerms(terms);
   if (!list.length) return base;
   return `${base}\n${GLOSSARY_HEADING}\n\n${GLOSSARY_NOTE}\n\n${list.map((t) => `**${t.term}** — ${t.explanation}`).join('\n\n')}\n`;
-}
-
-function isHeading(line: string): boolean {
-  return /^\s{0,3}#{1,6}\s+\S/.test(line);
-}
-
-/** A short standalone line that could be a heading someone forgot to mark. */
-function headingLike(line: string): boolean {
-  const t = line.trim();
-  if (!t || t.length >= 60 || t.length < 3) return false;
-  if (/[.!?:;,]$/.test(t)) return false;
-  if (/\[[nc]\d{3,}\]/i.test(t)) return false;
-  if (/^([-*+>|#]|\d{1,3}[.)])\s/.test(t) || /[*_`|]/.test(t)) return false;
-  return /^\p{Lu}/u.test(t);
-}
-
-/**
- * Turns unmarked section titles into markdown headings. Conservative:
- * - a line that equals a known section title (case-insensitive, optional trailing colon) becomes `## Title`;
- * - only when the report has no markdown heading at all, other short standalone lines (under 60 chars, no final
- *   punctuation, no citation, capitalised) that sit between blank lines and are followed by a paragraph become headings too,
- *   the very first of them as `# Title`.
- */
-export function normalizeHeadings(text: string): string {
-  const lines = text.replace(/\r\n?/g, '\n').split('\n');
-  const hasHeading = lines.some(isHeading);
-  const out = [...lines];
-  let inFence = false;
-  let first = true;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (/^\s*```/.test(line)) inFence = !inFence;
-    if (inFence || !line.trim()) continue;
-    if (isHeading(line)) {
-      first = false;
-      continue;
-    }
-    const prevBlank = i === 0 || !lines[i - 1].trim();
-    const nextBlank = i + 1 < lines.length && !lines[i + 1].trim();
-    let j = i + 1;
-    while (j < lines.length && !lines[j].trim()) j++;
-    const followed = j < lines.length && !isHeading(lines[j]);
-    if (!prevBlank || !followed) {
-      first = false;
-      continue;
-    }
-    const bare = line.trim().replace(/:$/, '');
-    const known = KNOWN_TITLES.includes(bare.toLowerCase()) && bare.length < 60;
-    if (known && (nextBlank || j === i + 1)) {
-      out[i] = '## ' + bare;
-    } else if (!hasHeading && nextBlank && headingLike(line) && (first || lines[j].trim().length >= 40)) {
-      out[i] = (first ? '# ' : '## ') + line.trim();
-    }
-    first = false;
-  }
-  return out.join('\n');
 }
 
 // ---- numbers as digits ----

@@ -798,7 +798,14 @@ export function createLlmProvider(model: string): Provider {
                 `Reply with a JSON array with one entry per note: [{"id":"n001","onTopic":true,"duplicateOf":null,"hasCheckableClaim":true,"reason":"one sentence"}]`,
             },
           ];
-          return askJson(ctx, 'skeptic', model, messages, (x) => validateReviews(x, known), () => new Map<string, ReviewAnswer>());
+          // A reply that is cut off or has a stray comma parses only as its separate entries. Collect them all instead of
+          // taking the first: the batch is answered when every note has an entry, otherwise the model is asked again,
+          // and what was collected is used either way (a missing entry would count in the note's favour).
+          const got = new Map<string, ReviewAnswer>();
+          return askJson(ctx, 'skeptic', model, messages, (x) => {
+            for (const [id, a] of validateReviews(x, known) ?? []) got.set(id, a);
+            return batch.every((n) => got.has(n.noteId)) ? got : null;
+          }, () => got);
         },
         (e) => ctx.cancelLanes?.(e),
       );
@@ -918,7 +925,14 @@ export function createLlmProvider(model: string): Provider {
             `Allowed actions: ${TRIAGE_ACTIONS.join(', ')}. Reply with JSON only: a JSON array with one object per comment.`,
         },
       ];
-      return askJson<RawTriage[]>(ctx, 'editor', model, messages, validateTriageList, () => []);
+      // the same for comments: entries of a broken array are collected, and one answer per comment is what counts as complete
+      const got = new Map<string, RawTriage>();
+      return askJson<RawTriage[]>(ctx, 'editor', model, messages, (x) => {
+        const list = validateTriageList(x);
+        if (!list) return null;
+        for (const t of list) got.set(String((t as Record<string, unknown>).inputId).toLowerCase(), t);
+        return items.every((i) => got.has(i.id.toLowerCase())) ? [...got.values()] : null;
+      }, () => [...got.values()]);
     },
 
     async judge(ctx, report, questions): Promise<JudgeResult> {

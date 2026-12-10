@@ -750,3 +750,68 @@ test('validateAsked: a public fact is never asked at intake, and later it is mar
   const told = human.validateAsked([{ kind: 'lookup', question: 'Which vendor leads the segment in Europe?', why: 'We searched for this and could not find it.', assumption: 'Unknown.' }], st, 'T', 3, 'intake');
   assert.equal(told.length, 0, 'the model\'s own label counts too');
 });
+
+test('research questions from comments: asked ones are forgotten, unasked ones are carried into a continued run', () => {
+  const comment = (id: string, q: string) => [
+    { type: 'human.commented', data: { id, target: { type: 'run' }, text: q, round: 1 } },
+    { type: 'human.resolved', data: { inputId: id, action: 'question', reply: 'ok', effects: { question: q, lens: 'economics' } } },
+  ];
+  const old = human.HumanState.fromEvents([
+    { type: 'round.started', data: { round: 1, questions: ['planned one'] } },
+    ...comment('i001', 'what does it cost?'),
+    { type: 'round.started', data: { round: 2, questions: ['planned two', 'what does it cost?'] } }, // asked in round 2
+    ...comment('i002', 'you are missing pricing'), // came in the last round: never asked
+  ]);
+  assert.deepEqual(old.research.map((r) => r.text), ['you are missing pricing']);
+  // the continued run restores them from human.carried and asks them in its first round
+  const next = human.HumanState.fromEvents([{ type: 'human.carried', data: { from: 'x', facts: [], questions: [], inputs: [], instructions: [], research: old.research } }]);
+  assert.deepEqual(next.takeResearch(3), [{ text: 'you are missing pricing', lens: 'economics', inputId: 'i002' }]);
+  assert.deepEqual(next.research, []);
+  // an old events file without the field still loads
+  assert.deepEqual(human.HumanState.fromEvents([{ type: 'human.carried', data: { from: 'x' } }]).research, []);
+});
+
+test('a comment that adds a research question does not cut a plan that a deeper focus made longer than 8', () => {
+  const plan = ['practice', 'practice', 'research', 'research', 'technology', 'technology', 'forecast', 'economics', 'risks'].map((lens, i) => ({ text: `q${i}`, lens }));
+  const out = flow.injectResearch(plan, [{ text: 'mine', lens: 'economics', inputId: 'i001' }]);
+  assert.equal(out.length, 10);
+  assert.ok(out.some((q) => q.text === 'mine'));
+  for (const lens of ['practice', 'research', 'technology']) assert.equal(out.filter((q) => q.lens === lens).length, 2, lens);
+  // a plan of 8 or fewer is still held at 8
+  assert.equal(flow.injectResearch(plan.slice(0, 8), [{ text: 'mine', lens: 'economics', inputId: 'i001' }]).length, 8);
+});
+
+test('a skeptic reply with a stray comma still counts every entry, and a cut-off reply is asked again', async () => {
+  const entry = (id: string) => `{"id":"${id}","onTopic":false,"duplicateOf":null,"hasCheckableClaim":true,"reason":"off topic"}`;
+  const replies = [
+    `[${entry('n001')},${entry('n002')},${entry('n003')},]`, // not valid JSON as a whole
+    `[${entry('n001')},${entry('n002')},{"id":"n003","onTo`, // cut off by the token cap
+    `[${entry('n003')}]`, // the second try supplies the missing one
+  ];
+  let asked = 0;
+  const fake = http.createServer((req, res) => {
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: replies[asked++] ?? '[]' } }] }));
+    });
+  });
+  await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
+  const prevUrl = process.env.WOA_LLM_URL;
+  process.env.WOA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+  try {
+    const notes = ['n001', 'n002', 'n003'].map((noteId) => ({ noteId, title: 'T ' + noteId, url: `https://x.example/${noteId}`, by: 'a', round: 1, lens: 'economics', sourceType: 'primary', published: null, verdict: null, reason: null, body: 'B' }));
+    const ctx = { task: 't', round: 1, checkpoint() {}, status() {}, usage() {}, notes: () => notes, human: () => ({ facts: [], assumptions: [], instructionsFor: () => [] }) } as unknown as Ctx;
+    const p = createLlmProvider('fake');
+    const first = await p.review(ctx, notes as never);
+    assert.equal(asked, 1, 'every entry was read from the broken array: no second request');
+    assert.deepEqual(first.map((r) => [r.noteId, r.onTopic]), [['n001', false], ['n002', false], ['n003', false]]);
+    const second = await p.review(ctx, notes as never);
+    assert.equal(asked, 3, 'the cut-off reply was followed by one more request');
+    assert.deepEqual(second.map((r) => [r.noteId, r.onTopic]), [['n001', false], ['n002', false], ['n003', false]]);
+  } finally {
+    if (prevUrl === undefined) delete process.env.WOA_LLM_URL; else process.env.WOA_LLM_URL = prevUrl;
+    fake.closeAllConnections();
+    fake.close();
+  }
+});

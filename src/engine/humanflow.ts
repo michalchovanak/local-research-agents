@@ -43,7 +43,7 @@ export function emitContext(h: RunHandle): void {
   if (facts.length) h.emit('human.context', undefined, { facts });
 }
 
-/** `human.carried`: what a continued run takes over from the old one (facts, questions, unresolved inputs, writing instructions). */
+/** `human.carried`: what a continued run takes over from the old one (facts, questions, unresolved inputs, writing instructions, research questions not asked yet). */
 export function emitCarried(h: RunHandle, fromId: string): void {
   const old = humanOf(fromId);
   h.emit('human.carried', undefined, {
@@ -52,6 +52,7 @@ export function emitCarried(h: RunHandle, fromId: string): void {
     questions: old.questions,
     inputs: old.inputs.filter((i) => i.status === 'queued').map(({ resolution: _r, ...rest }) => rest),
     instructions: old.instructions,
+    research: old.research,
   });
 }
 
@@ -205,7 +206,10 @@ export function injectResearch(questions: Question[], extras: ResearchItem[]): Q
   const mine = new Set(added.map((q) => q.text));
   const out = [...questions.filter((q) => !mine.has(q.text)), ...added];
   const own = (q: Question) => mine.has(q.text);
-  while (out.length > MAX_QUESTIONS) {
+  // a focus that goes deeper may plan more than 8 (two questions for each deeper lens): the requester's questions then come
+  // on top, because trimming back would take exactly those second questions away
+  const cap = questions.length > MAX_QUESTIONS ? out.length : MAX_QUESTIONS;
+  while (out.length > cap) {
     const count = (l: string) => out.filter((q) => q.lens === l).length;
     let idx = -1;
     for (let i = out.length - 1; i >= 0; i--) if (!own(out[i]) && count(out[i].lens) > 1) { idx = i; break; }

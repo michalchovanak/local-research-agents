@@ -628,7 +628,6 @@ export function foldEvent(log, ev, ctx) {
 
 // ---------- activity ----------
 
-export const PHASE_NAMES = ['idle', 'planning', 'searching', 'reading', 'writing', 'reviewing', 'judging', 'waiting', 'done'];
 const blankTotals = () => ({ notes: 0, pages: 0, searches: 0, sections: 0, reviewed: 0 });
 
 export function freshActivity(agents, since = 0) {

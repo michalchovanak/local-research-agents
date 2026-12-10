@@ -217,11 +217,6 @@ export function fmtDate(iso) {
   return isNaN(d) ? '–' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 }
 
-export function fmtDateTime(iso) {
-  const d = new Date(iso);
-  return isNaN(d) ? '–' : d.toLocaleString(undefined, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
-}
-
 export function fmtClock(ts) {
   const d = new Date(ts);
   return isNaN(d) ? '' : d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });

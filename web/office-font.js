@@ -86,4 +86,3 @@ export function drawText(c, text, x, y, u, color) {
   return cx - x - u;
 }
 
-export const FONT_H = 5;

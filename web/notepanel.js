@@ -69,7 +69,6 @@ export function closeNote() {
   else { const m = $('main'); if (m) m.focus({ preventScroll: true }); }
 }
 
-export const isNoteOpen = () => !!cur;
 
 function markMissing(trigger, id) {
   if (!trigger || !trigger.isConnected || !trigger.classList.contains('cite')) return;

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { MIN_KEPT_NOTES_FOR_DONE, MIN_USABLE_NOTES_FOR_DONE, MIN_ROUND_FOR_DONE, LENS_IDS, applyAcceptanceGate, rephraseForUncovered, templateQuestion } from '../src/engine/lenses.ts';
-import { GLOSSARY_NOTE, appendGlossary, normalizeHeadings, stripGlossary } from '../src/engine/report.ts';
+import { GLOSSARY_NOTE, appendGlossary, stripGlossary } from '../src/engine/report.ts';
 import { parseNote, serializeNote } from '../src/engine/store.ts';
 import { applyEvent, initialState, DEFAULT_AGENTS } from '../web/state.js';
 import type { Note } from '../src/engine/types.ts';
@@ -108,32 +108,6 @@ test('glossary: appended last, sorted, one line per term, never duplicated, earl
   assert.ok(!stripGlossary(once).includes('Terms explained'));
   // a section after the glossary survives
   assert.match(stripGlossary('# T\n\n## Terms explained\n\nold\n\n## Sources\n\n- a [n001]\n'), /## Sources/);
-});
-
-test('headings: known titles become ## headings, ordinary prose is left alone', () => {
-  const src = 'Report title\n\nRecommendation\n\nDo the simple thing first [n001].\n\nWhat can go wrong:\n\nIt can fail. Details [n002].\n\nThis line is a normal short sentence.\n';
-  const out = normalizeHeadings(src);
-  assert.match(out, /^## Recommendation$/m);
-  assert.match(out, /^## What can go wrong$/m);
-  assert.match(out, /^# Report title$/m);
-  assert.ok(out.includes('This line is a normal short sentence.') && !/^#+ This line/m.test(out));
-});
-
-test('headings: a report with no markdown at all gets # title and ## sections, but never lines with citations, periods or list marks', () => {
-  const src = [
-    'Hiring plan', '', 'Recommendation', '', 'Start with a small pilot and measure the result over one month [n001].', '',
-    'Costs and returns', '', 'The notes give a price of $12 per seat per month and no measured saving [n002].', '',
-    '- a list item', '', 'A short claim [n003]', '', 'Ends with a period.', '', 'Some longer paragraph that follows the heading-like lines above and goes on for a while.',
-  ].join('\n');
-  const out = normalizeHeadings(src);
-  assert.match(out, /^# Hiring plan$/m);
-  assert.match(out, /^## Recommendation$/m);
-  assert.match(out, /^## Costs and returns$/m);
-  assert.ok(!/^#+ (- a list|A short claim|Ends with)/m.test(out));
-  assert.equal(normalizeHeadings(out), out); // idempotent
-  // already structured: untouched
-  const ok = '# T\n\n## Recommendation\n\nText one.\n\nShort plain line\n\nMore text that continues here and is long enough to count as a paragraph.\n';
-  assert.equal(normalizeHeadings(ok), ok);
 });
 
 test('vendorClaim: round-trips through the note file and defaults to absent', () => {

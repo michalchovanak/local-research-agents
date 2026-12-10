@@ -108,8 +108,11 @@ function placeLabel(s, place) {
   return place;
 }
 
+// Nothing on the page reads this list any more (the Feed tab is built from `log`, see feed.js); it is kept short so that
+// replaying a long run does not copy an ever longer array on every event.
+const FEED_KEEP = 100;
 function pushFeed(s, ev, text, detail) {
-  s.feed = s.feed.concat({
+  s.feed = (s.feed.length >= FEED_KEEP ? s.feed.slice(1 - FEED_KEEP) : s.feed).concat({
     seq: ev.seq,
     ts: str(ev.ts, 40),
     agent: typeof ev.agent === 'string' ? ev.agent : null,

@@ -167,4 +167,3 @@ export function betterPick() {
 }
 export function offerDownload(m) { return askDownload(m); }
 export function downloadRunning() { return !!(store.hardware && store.hardware.download.state === 'running'); }
-export function onRecommendChange(fn) { return subscribe(fn); }
