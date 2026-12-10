@@ -9,6 +9,8 @@ can check and correct their work while it happens.
 By default it is free and needs no API key. The model, your task and your notes stay on your
 machine; only search queries and page requests go to the web.
 
+![The office during a run: six agents at work, the team panel and the feed](docs/screenshot-live.png)
+
 > **Status:** early prototype, built and tested on one Apple-silicon Mac.
 >
 > **Looking for contributors.** If you can run it on other hardware, try other models, or want to
