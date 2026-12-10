@@ -64,9 +64,29 @@ Open http://localhost:4317, type a task and press **Start**.
 A thorough run takes from 40 to 90 minutes on an M5 Pro with 64 GB. Start it, answer its
 questions and do something else.
 
-There is also a native macOS app, optional steadier search through a local SearXNG container, a
-second local server (Splash) and optional cloud models with your own key. All of that is in
-[docs/SETUP.md](docs/SETUP.md).
+Optional steadier search through a local SearXNG container, a second local server (Splash) and
+cloud models with your own key are in [docs/SETUP.md](docs/SETUP.md).
+
+## The macOS app
+
+On a Mac you can run it as a normal app in its own window instead of a browser tab. The app starts
+the server, LM Studio's server and the search container for you, and notifies you with a sound and
+a Dock badge when the team has a question.
+
+There is no download yet; you build it once from the source (macOS 13 or newer and the Xcode
+Command Line Tools):
+
+```bash
+npm run build:app
+```
+
+```bash
+npm run app
+```
+
+This creates `Local Research Agents.app` in the project folder. Keep it there. The build is ad-hoc
+signed, so the first launch needs right-click, Open, Open. More in
+[docs/SETUP.md](docs/SETUP.md#the-macos-app).
 
 ## What you get
 
