@@ -152,6 +152,7 @@ More in [docs/USING.md](docs/USING.md#how-a-run-works).
 - [Using the app](docs/USING.md): starting a run, working with the team, settings, your notes
 - [Protocol](docs/PROTOCOL.md): the event log, the HTTP contract and every configuration variable
 - [Evaluation](docs/EVAL.md): how runs are scored and compared
+- [Roadmap](ROADMAP.md): what is planned and what is not verified yet
 
 ## Contributing
 
