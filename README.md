@@ -68,7 +68,8 @@ questions and do something else.
 
 Search works out of the box through DuckDuckGo. For regular or long research, a local SearXNG
 container is steadier; with Docker or OrbStack running it is one command, `npm run searxng`
-([details](docs/SETUP.md#search-with-searxng-optional)). Cloud models with your own key are in
+([details](docs/SETUP.md#search-with-searxng-optional)). Brave Search works with your own API
+key, and when one engine is blocked the search goes to the next one you have set up. Cloud models with your own key are in
 [docs/SETUP.md](docs/SETUP.md).
 
 ### Other model servers

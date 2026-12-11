@@ -97,6 +97,7 @@ export const store = {
   services: null,
   providers: null, // GET /api/providers: { active: { provider, model }, providers: [...] }
   providerModels: {}, // id -> { models: [{id}], loading, error }
+  search: null, // GET /api/search: { chosen, order, fallback, brave: { configured, source, hint, envVar, keyUrl } }
   settings: null, // GET /api/settings: { file, agents, limits, settings: { KEY: { value, default, apply, locked, ... } }, runActive }
   // set by the live view so the sidebar can show speed and enable/disable controls
   live: { runId: null, status: 'idle', usage: null },
@@ -134,6 +135,11 @@ export async function refreshConfig() {
 
 export async function refreshProviders() {
   try { store.providers = await (await api('/providers')).json(); } catch { /* keep the last answer */ }
+  notify();
+}
+
+export async function refreshSearch() {
+  try { store.search = await (await api('/search')).json(); } catch { /* keeps what it had */ }
   notify();
 }
 

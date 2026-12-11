@@ -21,7 +21,9 @@ import { detectHardware, hardwareLine } from './engine/hardware.ts';
 import { CATALOG } from './engine/model-catalog.ts';
 import { installedFit, recommend } from './engine/recommend.ts';
 import { DownloadError, cancelDownload, downloadActive, downloadStatus, resetDownload, startDownload } from './engine/download.ts';
-import { isManaged, searchProvider, servicesSnapshot, startServices, stopServices } from './engine/services.ts';
+import { chosenEngine, isManaged, servicesSnapshot, startServices, stopServices } from './engine/services.ts';
+import { BraveKeyError, braveStatus, removeBraveKey, saveBraveKey } from './engine/brave.ts';
+import { fallbackEnabled, searchOrder } from './engine/tools.ts';
 import {
   activeRun,
   deleteRun,
@@ -239,6 +241,36 @@ async function handleProviders(req: http.IncomingMessage, res: http.ServerRespon
   }
 }
 
+/** /api/search: which engines a search goes through, and the Brave Search key (write-only, like the cloud keys). */
+async function handleSearch(req: http.IncomingMessage, res: http.ServerResponse, parts: string[], method: string): Promise<void> {
+  if (!sameOrigin(req) || !localHost(req)) return fail(res, 403, 'cross-origin request refused');
+  const state = async () => ({ chosen: chosenEngine(), order: await searchOrder(), fallback: fallbackEnabled(), brave: await braveStatus() });
+  try {
+    if (parts.length === 0) {
+      if (method !== 'GET') return fail(res, 405, 'method not allowed');
+      return sendJson(res, 200, await state());
+    }
+    if (parts.length === 2 && parts[0] === 'brave' && parts[1] === 'key') {
+      if (method === 'PUT') {
+        const body = await jsonBody(req, res, 4_000);
+        if (!body) return;
+        await saveBraveKey(body.key);
+        return sendJson(res, 200, await state());
+      }
+      if (method === 'DELETE') {
+        await removeBraveKey();
+        return sendJson(res, 200, await state());
+      }
+      return fail(res, 405, 'method not allowed');
+    }
+    return fail(res, 404, 'not found');
+  } catch (e) {
+    if (e instanceof BraveKeyError) return fail(res, e.status, e.message);
+    console.error('search request failed:', e instanceof Error ? e.message : e);
+    return fail(res, 500, 'internal error');
+  }
+}
+
 /** The settings file is read at start-up and at the start of each run when the app manages the server or LRA_CONFIG names it. */
 const settingsFileRead = (): boolean => isManaged() || !!process.env.LRA_CONFIG;
 const syncSettings = (): void => { if (settingsFileRead()) syncEnv(defaultCtx()); };
@@ -286,15 +318,15 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     const act = getActive();
     if (act.provider !== 'local') {
       // a cloud provider is active: nothing is asked of LM Studio
-      return sendJson(res, 200, { llmUrl: llmUrl(), localServer: localServer(), model: act.model, provider: act.provider, search: searchProvider(), mockForced: process.env.LRA_MOCK === '1', llmReachable: null, parallel: parallelism() });
+      return sendJson(res, 200, { llmUrl: llmUrl(), localServer: localServer(), model: act.model, provider: act.provider, search: (await searchOrder())[0], mockForced: process.env.LRA_MOCK === '1', llmReachable: null, parallel: parallelism() });
     }
-    const [probe, ms] = await Promise.all([probeModels(2000), getModelState()]);
+    const [probe, ms, order] = await Promise.all([probeModels(2000), getModelState(), searchOrder()]);
     return sendJson(res, 200, {
       llmUrl: llmUrl(),
       localServer: localServer(),
       model: ms.selected,
       provider: 'local',
-      search: searchProvider(),
+      search: order[0],
       mockForced: process.env.LRA_MOCK === '1',
       llmReachable: probe.reachable,
       parallel: parallelism(),
@@ -303,8 +335,12 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
 
   if (parts.length === 1 && parts[0] === 'services') {
     if (method !== 'GET') return fail(res, 405, 'method not allowed');
-    return sendJson(res, 200, { ...servicesSnapshot(), shuttingDown, runActive: !!activeRun() });
+    const snap = servicesSnapshot();
+    snap.search.provider = (await searchOrder())[0]; // what a search is sent to first, a Brave key included
+    return sendJson(res, 200, { ...snap, shuttingDown, runActive: !!activeRun() });
   }
+
+  if (parts[0] === 'search') return handleSearch(req, res, parts.slice(1), method);
 
   if (parts.length === 1 && parts[0] === 'shutdown') {
     if (method !== 'POST') return fail(res, 405, 'method not allowed');

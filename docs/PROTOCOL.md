@@ -50,7 +50,9 @@ runs/<runId>/notes.md       the same as a readable Markdown file, regenerated on
 | `LRA_LOCAL_MODEL` | unset | the model used on a connected server that lists several (see "Connected servers"). Also an allowed `lra.config` key and a Settings page setting |
 | `LRA_MODEL` | unset | model id used when no model was loaded through the API (see `selected` under "Local model control"); never auto-detected from `/models` |
 | `LRA_LMS_BIN` | `~/.lmstudio/bin/lms`, else `lms` on PATH | path of the LM Studio CLI |
-| `LRA_SEARCH` | `ddg` | `ddg` (DuckDuckGo HTML) or `searxng` |
+| `LRA_SEARCH` | `ddg` | `ddg` (DuckDuckGo HTML), `searxng` or `brave` (Brave Search API, needs a key: Settings or `BRAVE_API_KEY`) |
+| `LRA_SEARCH_FALLBACK` | `1` | `0`: a search is sent to the first usable engine only. Otherwise the order is the chosen engine, then Brave (with a key), SearXNG (when it is there), DuckDuckGo; an engine that fails is passed over for 3 minutes |
+| `LRA_BRAVE_URL` | `https://api.search.brave.com` | tests point this at a fake server |
 | `LRA_SEARXNG_URL` | `http://localhost:8080` | used when `LRA_SEARCH=searxng` |
 | `LRA_MANAGED` | unset | `1` turns on managed mode (see "Managed mode"); off by default |
 | `LRA_SEARXNG_CONTAINER` | `lra-searxng` | name of the existing Docker container managed mode starts and stops |
@@ -600,7 +602,9 @@ All JSON unless noted. Errors: `{ "error": "message" }` with a 4xx/5xx status.
 
 | Method & path | Body / query | Response |
 |---|---|---|
-| `GET /api/config` | | `{ llmUrl, localServer, model, search, mockForced, llmReachable }`; `localServer` is `lmstudio`, `ollama`, `llamacpp`, `splash` or `custom`; `search` is the provider in effect now (`ddg` or `searxng`) |
+| `GET /api/config` | | `{ llmUrl, localServer, model, search, mockForced, llmReachable }`; `localServer` is `lmstudio`, `ollama`, `llamacpp`, `splash` or `custom`; `search` is the engine a search is sent to first (`ddg`, `searxng` or `brave`) |
+| `GET /api/search` | | `{ chosen, order, fallback, brave: { configured, source, hint, envVar, keyUrl } }`; `order` is the engines a search goes through. Same-origin only |
+| `PUT /api/search/brave/key` | `{ key }` | checks the key with one search and stores it (Keychain or the private key file); 422 when Brave refuses it, 409 when `BRAVE_API_KEY` is set. The key is never in an answer. `DELETE` removes it |
 | `GET /api/providers` | | `{ active: { provider, model }, providers: [{ id, label, cloud, configured, source: "env"\|"store"\|null, hint, envVar, keyUrl, acknowledged }] }`; `hint` is `••••` plus the last 4 characters, never the key |
 | `PUT /api/providers/:id/key` | `{ key }` | `200` status of that provider. The key is checked against the provider's list-models endpoint first and stored only if accepted (`422` rejected, `502` provider unreachable, `409` key comes from the environment) |
 | `DELETE /api/providers/:id/key` | | `200` status; `409` for an environment key |
@@ -654,7 +658,8 @@ The Settings page reads and writes a few settings through `GET` / `PUT /api/sett
 | `LRA_LOCAL_SERVER` | `"lmstudio"`, `"ollama"`, `"llamacpp"`, `"splash"` or `"custom"` | the value, or removed for `lmstudio` | next run |
 | `LRA_LLM_URL` | text: an `http(s)` address with no user name, password, query or fragment, at most 300 characters; a missing scheme becomes `http://` and a missing path `/v1`; `""` = the default of the selected server | the normalized address, or removed when empty | next run |
 | `LRA_LOCAL_MODEL` | text, at most 200 characters, no quotes or control characters; `""` = no choice | the model id, or removed when empty | next run |
-| `LRA_SEARCH` | `"searxng"` or `"ddg"` | the text | after a restart: the search engine is chosen once, when the app starts its services |
+| `LRA_SEARCH` | `"searxng"`, `"brave"` or `"ddg"` | the text | after a restart: the search engine is chosen once, when the app starts its services |
+| `LRA_SEARCH_FALLBACK` | boolean | `0` when off, no line when on | next search |
 
 - **Precedence is unchanged.** A variable set in the environment before the app started wins over the file. Such a setting
   is returned with `locked: true` and a `lockedReason`, and `PUT` refuses it with `409`. A key that the file itself supplied
@@ -845,7 +850,7 @@ It answers `202` at once and finishes in the background; poll `GET /api/services
 { "managed": true, "phase": "idle|starting|ready|stopping|stopped", "shuttingDown": false, "runActive": false,
   "model":    { "state": "idle|starting|ready|off|unavailable|stopping", "key": "qwen3.6-35b-a3b", "detail": "", "startedByUs": true },
   "lmStudio": { "state": "...", "detail": "", "startedByUs": true },
-  "search":   { "state": "...", "provider": "searxng|ddg", "container": "lra-searxng", "url": "http://127.0.0.1:8899",
+  "search":   { "state": "...", "provider": "searxng|ddg|brave", "container": "lra-searxng", "url": "http://127.0.0.1:8899",
                 "detail": "why DuckDuckGo is used, if it is", "startedByUs": true, "engineStartedByUs": "OrbStack|Docker|null" } }
 ```
 

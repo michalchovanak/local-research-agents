@@ -2,19 +2,6 @@
 
 What is planned and what is known to be missing. Nothing here has a date. If something on this list matters to you, open an issue and say so.
 
-## Next
-
-### Search: Brave Search and a fallback between engines
-
-Today there are two engines: DuckDuckGo (no setup) and SearXNG (your own container). When the chosen engine fails, a run started with `npm start` has nothing to fall back to; only the macOS app goes back to DuckDuckGo.
-
-Planned:
-
-- Brave Search as a third engine, with your own API key, stored the same way as the keys for cloud models.
-- A fallback order between the engines you have set up, so a run does not stop when one of them is blocked or down.
-
-Not planned: proxies or other ways around an engine's blocking. An official API is the answer to that.
-
 ## Later
 
 These come from reading what people ask for in a larger project of the same kind,

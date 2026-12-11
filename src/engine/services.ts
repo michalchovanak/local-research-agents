@@ -33,7 +33,7 @@ export type EngineApp = 'OrbStack' | 'Docker';
 const ENGINE_APPS: EngineApp[] = ['OrbStack', 'Docker'];
 
 export type ServiceState = 'idle' | 'starting' | 'ready' | 'off' | 'unavailable' | 'stopping';
-export type Provider = 'searxng' | 'ddg';
+export type Provider = 'searxng' | 'ddg' | 'brave';
 
 export interface ServicesSnapshot {
   managed: boolean;
@@ -53,13 +53,31 @@ const CTX_LEN = 32768;
 
 // ---- runtime search provider (tools.ts asks here) ----
 let providerOverride: Provider | null = null;
-/** The search provider in effect: the runtime choice if one was made, else LRA_SEARCH. */
-export function searchProvider(): Provider {
-  if (providerOverride) return providerOverride;
-  return (process.env.LRA_SEARCH || 'ddg').toLowerCase() === 'searxng' ? 'searxng' : 'ddg';
+/** The engine chosen in the settings (LRA_SEARCH). */
+export function chosenEngine(env: NodeJS.ProcessEnv = process.env): Provider {
+  const v = (env.LRA_SEARCH || 'ddg').trim().toLowerCase();
+  return v === 'searxng' || v === 'brave' ? v : 'ddg';
 }
-/** Switch the provider at runtime; null returns control to LRA_SEARCH. */
-export function setSearchProvider(p: Provider | null): void {
+/**
+ * The engine the app wants to use first: SearXNG when this session found its container ready, DuckDuckGo when SearXNG
+ * was chosen but is not available, else the chosen one. Whether Brave has a key is checked by tools.ts (searchOrder).
+ */
+export function searchProvider(): Provider {
+  if (providerOverride === 'searxng') return 'searxng';
+  const c = chosenEngine();
+  return providerOverride === 'ddg' && c === 'searxng' ? 'ddg' : c;
+}
+/** The engine to try first, before asking whether it is usable: a ready container, else the chosen one. */
+export function preferredEngine(): Provider {
+  return providerOverride === 'searxng' ? 'searxng' : chosenEngine();
+}
+/** Is SearXNG there to be asked? A managed session knows (it looked at the container); otherwise it is when it was chosen or given an address. */
+export function searxngUsable(): boolean {
+  if (providerOverride) return providerOverride === 'searxng';
+  return chosenEngine() === 'searxng' || !!(process.env.LRA_SEARXNG_URL || '').trim();
+}
+/** The session's finding about SearXNG: 'searxng' = ready, 'ddg' = not available, null = not looked at (LRA_SEARCH decides). */
+export function setSearchProvider(p: 'searxng' | 'ddg' | null): void {
   providerOverride = p;
 }
 
@@ -227,8 +245,10 @@ function searchFallback(detail: string, state: ServiceState = 'unavailable'): vo
 async function startSearch(): Promise<void> {
   st.search = { ...st.search, state: 'starting', detail: 'checking the search container' };
   setSearchProvider('ddg');
-  if ((process.env.LRA_SEARCH || '').toLowerCase() === 'ddg') {
-    st.search = { ...st.search, state: 'off', provider: 'ddg', detail: 'DuckDuckGo chosen (LRA_SEARCH=ddg)' };
+  const chosen = (process.env.LRA_SEARCH || '').trim().toLowerCase();
+  if (chosen === 'ddg' || chosen === 'brave') {
+    // the container is only looked at when SearXNG may be used first
+    st.search = { ...st.search, state: 'off', provider: chosen, detail: chosen === 'brave' ? 'Brave Search chosen (LRA_SEARCH=brave)' : 'DuckDuckGo chosen (LRA_SEARCH=ddg)' };
     return;
   }
   let s = await containerStatus();

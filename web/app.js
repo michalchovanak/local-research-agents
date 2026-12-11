@@ -1,5 +1,5 @@
 // woa web client: hash router, boot and polling. Views live in view-*.js.
-import { $, scroller, store, refreshRuns, refreshConfig, refreshModel, refreshProviders, refreshServices, activeRun, go, runTitle } from './core.js';
+import { $, scroller, store, refreshRuns, refreshConfig, refreshSearch, refreshModel, refreshProviders, refreshServices, activeRun, go, runTitle } from './core.js';
 import { initSidebar, setRoute, servicesBusy, isModelPending } from './sidebar.js';
 import { initNew, showNew } from './view-new.js';
 import { initRecommend, refreshHardware } from './recommend.js';
@@ -72,7 +72,7 @@ async function boot() {
   initSettings(views.settings);
   initLive({ goTo: go });
   await refreshProviders(); // first: it decides whether LM Studio is asked about at all
-  await Promise.all([refreshConfig(), refreshRuns(), refreshModel(), refreshServices()]);
+  await Promise.all([refreshConfig(), refreshRuns(), refreshModel(), refreshServices(), refreshSearch()]);
   initRecommend();
   const act = activeRun();
   knownActive = act ? act.id : null;

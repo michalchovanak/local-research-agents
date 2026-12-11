@@ -86,7 +86,7 @@ engine). The page has four sections:
   the team uses its own (low for checking and planning, a little higher for writing); set a number
   only if your model recommends one. **Longest reply**: the most tokens the model may write in one
   reply; a low number cuts replies short. The context window stays where you start the model server.
-- **Search**: the engine (SearXNG or DuckDuckGo) and whether arXiv, OpenAlex and Hacker News are
+- **Search**: the engine (SearXNG, Brave Search or DuckDuckGo), the Brave Search key, whether another engine is used when one fails, and whether arXiv, OpenAlex and Hacker News are
   searched too.
 - **Team**: the names of the six agents, your name, and how long the team waits for your answers.
 - **Research steps**: follow-up questions (0 to 2), the look for unused findings, and scouts
