@@ -23,6 +23,7 @@ your constraints or what you have already tried, so it confidently answers a que
 quite ask. This one involves you more instead:
 
 - **Before the run** you add your context. The team treats it as fact and marks it in the report.
+  You can also point it at a folder of your own PDFs and notes; it quotes them like any source.
 - **At the start** the editor asks a few questions whose answers would change the result.
 - **During the run** you can mark any note as wrong, important or worth following up.
 - **Any time** you can pause a run and resume it later from the same step. A run cut off by a crash

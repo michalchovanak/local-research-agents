@@ -4,6 +4,8 @@ import { AGENTS } from './types.ts';
 import { namedAgents } from './config.ts';
 import type { Ctx, DepthPreset, FinishReason, Note, NoteInput, Provider, Question, ReaderResult, ToolOutcome } from './types.ts';
 import { RunAbort, RunPause } from './abort.ts';
+import { loadDocs } from './docs.ts';
+import type { DocSet } from './docs.ts';
 import { searchOutage } from './outage.ts';
 import { DONE_SCORE, activeLenses, applyAcceptanceGate, coverageOf, ensureLensCoverage, finalizeNext, isUsable, rephraseForUncovered, shapeByFocus, uncoveredLenses } from './lenses.ts';
 import type { Focus } from './lenses.ts';
@@ -40,6 +42,7 @@ class RunCtx implements Ctx {
   roundNotes: string[] = [];
   /** web searches of the current round: how many ran and how many the search engines blocked (see searchOutage) */
   searches = { total: 0, blocked: 0 };
+  docs: DocSet | null = null;
   /** set by the round loop: a scout reports each question it has finished, for the checkpoint */
   onQuestionDone?: (agent: string, q: Question) => void;
   /** aborted when one lane of concurrent work fails, so its siblings stop at their next call (and in-flight requests end) */
@@ -478,6 +481,20 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
   return 'max_rounds';
 }
 
+/** Reads the requester's folder of documents and says in the feed what was found. A folder that cannot be read never fails the run. */
+async function readOwnDocs(ctx: RunCtx, dir: string): Promise<DocSet | null> {
+  ctx.status('editor', 'Reading your documents');
+  try {
+    const set = await loadDocs(dir);
+    const skipped = set.skipped.length ? ` ${set.skipped.length} could not be used: ${set.skipped.slice(0, 5).map((s) => `${s.rel} (${s.why})`).join('; ')}${set.skipped.length > 5 ? '; ...' : ''}.` : '';
+    ctx.say('editor', set.files ? `I read ${set.files} of your documents (${set.passages.length} passages). The scouts look in them first and cite them like any other source.${skipped}` : `Your folder has no document I can read (Markdown, text, HTML or PDF).${skipped}`);
+    return set.files ? set : null;
+  } catch (e) {
+    ctx.say('editor', `I could not read your documents: ${e instanceof Error ? e.message : String(e)}. The research goes on with the web only.`);
+    return null;
+  }
+}
+
 async function execute(h: RunHandle, resumed = false): Promise<void> {
   const run = h.run;
   let provider: Provider | null = null;
@@ -520,6 +537,7 @@ async function execute(h: RunHandle, resumed = false): Promise<void> {
     ...(run.continuedFrom ? { continuedFrom: run.continuedFrom } : {}),
     ...(run.focus ? { focus: run.focus } : {}),
     ...(run.format ? { format: run.format } : {}),
+    ...(run.docsDir ? { docsDir: run.docsDir } : {}),
   });
   if (resumed) {
     if (!provider) {
@@ -538,7 +556,9 @@ async function execute(h: RunHandle, resumed = false): Promise<void> {
   const timer = setTimeout(() => h.abort.abort(new RunAbort('max_time', `Time limit of ${run.maxMinutes} minutes reached`)), left);
   timer.unref();
   try {
-    const reason = await loop(new RunCtx(h), provider, resumed);
+    const ctx = new RunCtx(h);
+    if (run.docsDir) ctx.docs = await readOwnDocs(ctx, run.docsDir);
+    const reason = await loop(ctx, provider, resumed);
     h.finish(reason, reason === 'max_rounds' ? `Reached ${run.maxRounds} rounds without the judge accepting the report` : undefined);
   } catch (e) {
     if (h.run.status !== 'running') return; // already paused by the shutdown, which then cut the request off
@@ -553,7 +573,7 @@ async function execute(h: RunHandle, resumed = false): Promise<void> {
   }
 }
 
-export function startRun(o: { model?: string; provider?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null; format?: ReportFormat | null }): RunHandle {
+export function startRun(o: { model?: string; provider?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null; format?: ReportFormat | null; docsDir?: string | null }): RunHandle {
   const mock = o.mock || process.env.LRA_MOCK === '1';
   const h = createRun({
     task: o.task,
@@ -568,6 +588,7 @@ export function startRun(o: { model?: string; provider?: string; task: string; m
     continuedFrom: o.continuedFrom,
     focus: o.focus ?? null,
     format: o.format ?? null,
+    docsDir: o.docsDir ?? null,
   });
   if (o.continuedFrom) {
     // a continuation starts from the old drawer (notes with verdicts, flags and pins) and numbers its rounds on

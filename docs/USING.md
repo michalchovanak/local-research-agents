@@ -14,6 +14,14 @@ The **New research** form holds only what you decide for one run:
 - **The task**: what you want to find out.
 - **Your context**: what the team cannot know, such as budget, region, team size or the tools you
   already use. The team treats it as fact and marks it in the report as coming from you.
+- **Your documents**: the full path of a folder with PDFs, Markdown, text or HTML files (up to 200
+  files, sub-folders included). The team reads the folder when the run starts and says how many
+  files it could use. For every question the scouts first look for the passages that match it and
+  save notes from them, with a quote, like from a web page; the report cites them and the Sources
+  list names the file and the part. Nothing is uploaded or indexed; with a cloud model the passages
+  a scout reads are sent to that provider like any page text. PDFs need a text layer (a scan
+  without one is skipped) and are read with `pdftotext` when it is installed, else with macOS's own
+  PDF reader.
 - **Focus**: for each of six angles (what others do, studies and reports, new tools and technology,
   where it is heading, costs and prices, legal and risks) you can ask the team to go deeper or to
   keep it brief. The choice is remembered for the next run.

@@ -11,6 +11,7 @@ import { resumeRun, startRun } from './engine/run.ts';
 import { parseFocus } from './engine/lenses.ts';
 import { RunAbort } from './engine/abort.ts';
 import { parseFormat } from './engine/format.ts';
+import { DocsError, checkDocsDir } from './engine/docs.ts';
 import { MAX_QUEUE, QUEUE_ID_RE, QueueError, enqueue, headOfQueue, holdHead, listQueue, removeQueued } from './engine/queue.ts';
 import type { RunParams } from './engine/queue.ts';
 import type { Run } from './engine/types.ts';
@@ -343,9 +344,18 @@ function parseRunBody(body: Record<string, unknown>): { ok: true; params: RunPar
     if (!Number.isFinite(w) || w < 0 || w > MAX_INTAKE_WAIT_SEC) return bad(`intakeWaitSec must be a number from 0 to ${MAX_INTAKE_WAIT_SEC}`);
     intakeWaitSec = w;
   }
+  let docsDir: string | null = null;
+  if (body.docsDir !== undefined && body.docsDir !== null && body.docsDir !== '') {
+    try {
+      docsDir = checkDocsDir(body.docsDir);
+    } catch (e) {
+      return bad(e instanceof DocsError ? e.message : 'docsDir cannot be read');
+    }
+  }
   return {
     ok: true,
     params: {
+      docsDir,
       task: task.slice(0, 4000),
       maxRounds: Math.round(clampNum(body.maxRounds, preset.maxRounds, 1, 50)),
       maxMinutes: clampNum(body.maxMinutes, preset.maxMinutes, 0.01, 10080),
@@ -569,6 +579,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       const parsed = parseRunBody(body);
       if (!parsed.ok) return fail(res, 400, parsed.error);
       const ack = body.cloudAck === true;
+      // a run that reads a folder of this computer is started only from this app's own page
+      if (parsed.params.docsDir && !sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
       if (body.queue === true && (activeRun() || listQueue().length)) {
         // a run is working (or others wait already): this one waits its turn
         if (!sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
@@ -787,6 +799,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       context: run.context ?? null,
       focus: run.focus ?? null,
       format: run.format ?? null,
+      docsDir: run.docsDir ?? null,
       intakeWaitSec: clampNum(b.intakeWaitSec, 0, 0, MAX_INTAKE_WAIT_SEC),
       continuedFrom: id,
     });

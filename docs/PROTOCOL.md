@@ -560,6 +560,12 @@ announced in `run.started.data.format` and kept by a continued run. A paused run
 (`"user"`, `"shutdown"`, `"interrupted"` or `"model"`) and `elapsedMs` (the time worked so far, which is what the time
 limit counts); `reason` and `finishedAt` stay `null`.
 
+`docsDir` (the real path of a folder) is present when the run reads the requester's own documents; it is in
+`run.started.data.docsDir` and kept by a continued run. A note from a document has the url
+`doc://local/<path in the folder>#part-<n>`; the Sources list of the report shows `your document` and the file name
+in place of a host and an address. Passages are about 6000 characters, cut at paragraph ends; a scout reads at most
+two per question, chosen by word overlap with the question and its queries, each passage once per run.
+
 `provider` and `model` are set when the run starts (`run.started.data.provider` too). `usage` is summed over every model call of
 the run, local runs included. No money is computed.
 
@@ -622,7 +628,7 @@ All JSON unless noted. Errors: `{ "error": "message" }` with a 4xx/5xx status.
 | `PUT /api/settings` | `{ settings: { KEY: value \| null, ... } }` | The same snapshot after writing. All values are validated first and nothing is written if one is wrong: `400` for an unknown key or a bad value, `409` for a setting locked by the environment or while a run is active, `403` foreign origin, `405` other methods. `null` puts a setting back to its default (the line leaves the file) |
 | `POST /api/shutdown` | | `202 { ok, stopping }`; managed mode only (`409` otherwise); `403` for a foreign `Origin` |
 | `GET /api/runs` | | `Run[]`, newest first |
-| `POST /api/runs` | `{ task, depth?, maxRounds?, maxMinutes?, mock?, context?, intakeWaitSec?, focus?, format? }` | `201 Run`; `409` if a run is active; `400` if task empty, `format` is not `report`, `summary` or `table`, `depth` is not one of the presets, or `focus` is not an object of lens id -> `"more"` | `"less"`. `depth` presets: `quick` = 2 rounds / 45 min, `standard` = 4 / 150, `overnight` = 8 / 480; explicit `maxRounds` / `maxMinutes` win; without `depth` the defaults are 6 / 480 and `depth` is `null` |
+| `POST /api/runs` | `{ task, depth?, maxRounds?, maxMinutes?, mock?, context?, intakeWaitSec?, focus?, format?, docsDir? }` | `201 Run`; `409` if a run is active; `400` if task empty, `docsDir` is not the full path of a readable folder (`403` with `docsDir` from a foreign origin), `format` is not `report`, `summary` or `table`, `depth` is not one of the presets, or `focus` is not an object of lens id -> `"more"` | `"less"`. `depth` presets: `quick` = 2 rounds / 45 min, `standard` = 4 / 150, `overnight` = 8 / 480; explicit `maxRounds` / `maxMinutes` win; without `depth` the defaults are 6 / 480 and `depth` is `null` |
 | `POST /api/runs` with `queue: true` | the same body | While a run is active or others wait: `202 { queued: QueueItem, position }` (same-origin only; `409` when the queue holds 20). Otherwise the run starts at once, `201 Run` |
 | `GET /api/queue` | | `{ items: QueueItem[], active, max }`; `QueueItem` is `{ id, addedAt, params, cloudAck?, hold? }`, `params` the validated body of the run, `hold` why the first item could not start |
 | `DELETE /api/queue/:id` | | the queue after removing the item; `404` when it is not there |

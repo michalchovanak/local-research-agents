@@ -241,7 +241,25 @@ function build() {
   msg.hidden = true;
   f.msg = msg;
 
-  fm.append(from, field, ctxField, depth, fmt, focus, adv, note, actions, msg);
+  // a folder of the requester's own documents; the scouts quote from them like from a web page
+  const docsField = h('div', 'field field--docs');
+  const docsLab = h('label', 'label');
+  docsLab.htmlFor = 'docs-dir';
+  docsLab.append('Your documents ', h('span', 'label-opt', 'optional'));
+  const docsIn = h('input');
+  docsIn.type = 'text';
+  docsIn.id = 'docs-dir';
+  docsIn.spellcheck = false;
+  docsIn.autocomplete = 'off';
+  docsIn.placeholder = '/Users/you/Documents/project';
+  docsIn.setAttribute('aria-describedby', 'docs-help');
+  docsIn.addEventListener('input', update);
+  const docsHelp = h('p', 'help');
+  docsHelp.id = 'docs-help';
+  docsField.append(docsLab, docsIn, docsHelp);
+  f.docs = docsIn; f.docsHelp = docsHelp;
+
+  fm.append(from, field, ctxField, docsField, depth, fmt, focus, adv, note, actions, msg);
   wrap.append(fm, queueBox);
 
   const recent = h('section', 'recent');
@@ -298,6 +316,7 @@ function fillFrom(id) {
   f.adv.open = own;
   setFocus(cleanFocus(run.focus) || {});
   setFormat(run.format || 'report');
+  f.docs.value = run.docsDir || '';
   message = '';
   const clear = h('button', 'textbtn', 'Clear the form');
   clear.type = 'button';
@@ -390,6 +409,9 @@ function update() {
     form.reason.append(why);
     if (act || store.live.status === 'running') { form.reason.append(' Add this task to the queue and it starts when the run is over. '); form.reason.append(link('Open live view', '#/live', 'textlink')); }
   }
+  const docsText = 'The full path of a folder with PDFs, Markdown, text or HTML files. The team reads them first and cites them like any other source.' +
+    (form.docs.value.trim() && isCloud(activeProvider()) && !form.mock.checked ? ' With ' + providerLabel(activeProvider()) + ', the passages it reads are sent to that provider.' : '');
+  if (form.docsHelp.textContent !== docsText) form.docsHelp.textContent = docsText;
   renderRunLine();
   renderWaitOptions();
   form.msg.hidden = !message;
@@ -551,6 +573,7 @@ async function start(queued = false) {
   const focus = cleanFocus(form.focusState);
   if (focus) body.focus = focus;
   if (form.format !== 'report') body.format = form.format;
+  if (form.docs.value.trim()) body.docsDir = form.docs.value.trim();
   if (form.adv.open) {
     if (form.intake.value !== '') body.intakeWaitSec = Math.max(0, Math.min(600, parseInt(form.intake.value, 10) || 0));
     body.maxRounds = Math.max(1, parseInt(form.rounds.value, 10) || DEPTHS[body.depth].rounds);
@@ -580,6 +603,7 @@ async function start(queued = false) {
     await Promise.all([refreshRuns(), refreshQueue()]);
     form.task.value = '';
     form.context.value = '';
+    form.docs.value = '';
     form.from.hidden = true;
     starting = false;
     if (run.queued) {

@@ -2,6 +2,7 @@
 
 import type { HumanView, RawAsked, RawTriage } from './human.ts';
 import type { Focus } from './lenses.ts';
+import type { DocSet } from './docs.ts';
 import type { ReportFormat } from './format.ts';
 
 export type Role = 'scout' | 'skeptic' | 'editor' | 'reader' | 'judge';
@@ -103,6 +104,8 @@ export interface Run {
   continuedFrom?: string;
   /** the requester's research focus: lens id -> 'more' | 'less'; absent or null = every lens normal (additive) */
   focus?: Focus | null;
+  /** a folder of the requester's own documents the scouts may quote from (absolute path; additive) */
+  docsDir?: string;
   /** when the run was paused, and why: you asked, the app was closed or crashed, or the model server went away (additive) */
   pausedAt?: string | null;
   pauseReason?: PauseReason | null;
@@ -236,6 +239,8 @@ export interface Ctx {
   readonly gaveUp?: string[];
   /** the shape of the result the requester chose (absent = a full report) */
   readonly format?: ReportFormat;
+  /** the requester's own documents, read when the run started (absent = none) */
+  docs?: DocSet | null;
   /** a scout has finished one of its questions (the run's checkpoint records it, so a resumed run does not research it again) */
   onQuestionDone?: (agent: string, q: Question) => void;
   /** a lane of concurrent work failed: tell the other lanes to stop at once (the pool rethrows the first error) */

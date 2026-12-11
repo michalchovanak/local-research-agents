@@ -8,13 +8,6 @@ These come from reading what people ask for in a larger project of the same kind
 [local-deep-research](https://github.com/LearningCircuit/local-deep-research): its most upvoted issues and its
 discussions. They are in rough order of how much they matter for runs that take an hour.
 
-### Your own documents as a source
-
-Today the team reads only the web and what you type as context.
-
-Planned, in a small form: point a run at a folder of PDFs and notes, and the scouts can quote from them with the same
-note-and-source trail as a web page. Not planned: a library that downloads and indexes every source of every run.
-
 ### A public accuracy number
 
 The evaluation harness ([docs/EVAL.md](docs/EVAL.md)) measures citations and coverage, not whether the answer is right.

@@ -251,7 +251,19 @@ export function fmtDuration(ms) {
 
 export const fmtNum = (n) => (Number.isFinite(n) ? n.toLocaleString() : '–');
 
+/** "report.pdf, part 2" for a note that comes from the requester's own documents (doc://local/...), else ''. */
+export function docLabel(url) {
+  const u = String(url ?? '');
+  if (!u.startsWith('doc://local/')) return '';
+  const [path, frag = ''] = u.slice(12).split('#');
+  let rel = path;
+  try { rel = decodeURIComponent(path); } catch { /* keep it as it is */ }
+  const m = /^part-(\d+)$/.exec(frag);
+  return m ? `${rel}, part ${m[1]}` : rel;
+}
+
 export function hostOf(url) {
+  if (String(url ?? '').startsWith('doc://local/')) return docLabel(url);
   try { return new URL(String(url)).host.replace(/^www\./, ''); } catch { return ''; }
 }
 

@@ -196,7 +196,7 @@ export function titleOfReport(text: string): string | null {
   return m ? m[1].trim() || null : null;
 }
 
-export function createRun(o: { task: string; maxRounds: number; maxMinutes: number; mock: boolean; model: string; provider?: string; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null; format?: ReportFormat | null }): RunHandle {
+export function createRun(o: { task: string; maxRounds: number; maxMinutes: number; mock: boolean; model: string; provider?: string; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null; format?: ReportFormat | null; docsDir?: string | null }): RunHandle {
   const id = newId();
   const run: Run = {
     id,
@@ -225,6 +225,7 @@ export function createRun(o: { task: string; maxRounds: number; maxMinutes: numb
     ...(o.continuedFrom ? { continuedFrom: o.continuedFrom } : {}),
     ...(o.focus ? { focus: o.focus } : {}),
     ...(o.format && o.format !== 'report' ? { format: o.format } : {}),
+    ...(o.docsDir ? { docsDir: o.docsDir } : {}),
   };
   mkdirSync(join(runDir(id), 'drawer'), { recursive: true });
   const h = new RunHandle(run);

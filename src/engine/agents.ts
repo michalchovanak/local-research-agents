@@ -4,6 +4,8 @@
 import { chat } from './llm.ts';
 import type { ChatMessage } from './llm.ts';
 import { extractJsonAll } from './json.ts';
+import { DOC_SOURCE, docLabel, isDocUrl, passageAsPage, searchDocs } from './docs.ts';
+import type { DocPassage } from './docs.ts';
 import { RunAbort } from './abort.ts';
 import { fetchPage, SearchRateLimited, webSearch } from './tools.ts';
 import { formatJudgeBlock, formatOutlineBlock, formatRecommendBlock, formatSectionBlock } from './format.ts';
@@ -327,6 +329,9 @@ export function createLlmProvider(model: string): Provider {
   const searchedLeads = new Set<string>();
   /** normalised urls fetched in this run (for the search result filter) */
   const fetchedUrls = new Set<string>();
+  /** passages of the requester's documents that a scout has read (or is reading) in this run */
+  const readDocParts = new Set<string>();
+  const DOC_PASSAGES_PER_QUESTION = 2;
   const fetchedKeys = (ctx: Ctx): Set<string> => {
     const all = new Set(fetchedUrls);
     for (const n of ctx.notes()) {
@@ -430,7 +435,7 @@ export function createLlmProvider(model: string): Provider {
         if (problem) {
           if (/nearly identical/.test(problem)) return { reason: `it repeats an existing note (${problem})` };
           // still generic: name the source ourselves
-          const host = hostOf(page.url);
+          const host = isDocUrl(page.url) ? docLabel(page.url) : hostOf(page.url);
           if (host) res = { ...res, title: `${host}: ${res.title}`.slice(0, 160) };
         }
       }
@@ -570,6 +575,7 @@ export function createLlmProvider(model: string): Provider {
       (v) => validateQueries(v, cfg.queries),
       () => [dropStaleYears(q.text).slice(0, 120)],
     );
+    const own = await readOwnDocs(ctx, st, q, queries);
     const lists: SearchResult[][] = [];
     for (const query of queries) {
       st.query = query;
@@ -589,7 +595,7 @@ export function createLlmProvider(model: string): Provider {
     const cands = mergeCandidates(lists, fetchedKeys(ctx), MAX_CANDIDATES, full);
     if (!cands.length) {
       ctx.toolResult(agent, 'web_search', false, 'no candidate pages left after filtering');
-      return { saved: [], noNote: 0, failed: 0, candidates: 0 };
+      return own;
     }
     ctx.status(agent, `Choosing pages from ${cands.length} candidates`);
     const order = await askJson<number[]>(
@@ -603,7 +609,47 @@ export function createLlmProvider(model: string): Provider {
     const picks = order.map((i) => cands[i - 1]);
     ctx.say(agent, `Reading ${picks.length} of ${cands.length} candidates for the ${q.lens} question:\n` + picks.map((c, i) => `${i + 1}. ${c.title.slice(0, 90)} (${hostOf(c.url)})`).join('\n'));
     const unused = cands.filter((c) => !picks.includes(c));
-    return readPages(ctx, st, q, shortest, picks, unused);
+    const web = await readPages(ctx, st, q, shortest, picks, unused);
+    return { saved: [...own.saved, ...web.saved], noNote: own.noNote + web.noNote, failed: web.failed, candidates: own.candidates + web.candidates };
+  }
+
+  /**
+   * The requester's own documents, before the web: the passages that share the most words with the question and its
+   * queries are read like pages (at most DOC_PASSAGES_PER_QUESTION, each passage once per run) and give notes with a
+   * doc:// source. No model call chooses them.
+   */
+  async function readOwnDocs(ctx: Ctx, st: ScoutState, q: Question, queries: string[]): Promise<HarvestStats> {
+    const stats: HarvestStats = { saved: [], noNote: 0, failed: 0, candidates: 0 };
+    const set = ctx.docs;
+    if (!set?.passages.length) return stats;
+    const agent = st.agent;
+    let found: DocPassage[] = [];
+    await ctx.callTool(agent, 'web_search', `${DOC_SOURCE}: ${q.text.slice(0, 100)}`, async () => {
+      for (const n of ctx.notes()) if (isDocUrl(n.url)) readDocParts.add(n.url); // also those read before a pause
+      found = searchDocs(set, [q.text, ...queries], DOC_PASSAGES_PER_QUESTION, readDocParts);
+      for (const p of found) readDocParts.add(p.url); // claimed now, so the other lane does not read the same passage
+      return { ok: true, summary: `${found.length} passage(s) in your documents`, text: '' };
+    });
+    stats.candidates = found.length;
+    for (const p of found) {
+      ctx.checkpoint();
+      const page = passageAsPage(p);
+      ctx.status(agent, `Reading your document ${docLabel(p.url)}`.slice(0, 80));
+      await ctx.callTool(agent, 'fetch_page', p.url, async () => ({ ok: true, summary: `${page.title} (${page.text.length} chars)`, text: '' }));
+      let r: PageOutcome;
+      try {
+        r = await noteFromPage(ctx, st, q, queries[0] ?? q.text, page);
+      } catch (e) {
+        if (e instanceof RunAbort || ctx.signal?.aborted || ++st.modelFailures >= 2) throw e;
+        r = { reason: `the model request failed: ${(e as Error).message.slice(0, 120)}` };
+      }
+      if (r.noteId) stats.saved.push(r.noteId);
+      else {
+        stats.noNote++;
+        ctx.toolResult(agent, 'save_note', false, `no note: ${r.reason} (${docLabel(p.url)})`);
+      }
+    }
+    return stats;
   }
 
   /** One hop on up to `max` leads of this round: each = 1 search + up to PAGES_PER_LEAD pages. No LLM call picks the pages. */

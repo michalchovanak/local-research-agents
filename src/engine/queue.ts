@@ -23,6 +23,8 @@ export interface RunParams {
   intakeWaitSec: number;
   focus?: Record<string, 'more' | 'less'> | null;
   format?: ReportFormat;
+  /** a folder of the requester's own documents (real path) */
+  docsDir?: string | null;
 }
 
 export interface QueueItem {
