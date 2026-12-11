@@ -136,6 +136,7 @@ export function createMockProvider(): Provider {
         }
       }
       if (chase) return `I chased ${questions.length} follow-up question(s) and saved ${saved.join(', ')}.`;
+      for (const q of questions) ctx.onQuestionDone?.(agent, q);
       // one lead follow-up on a lead found on the first page of this round (one hop only): 1 search + 1 page
       const first = ctx.notes().find((n) => n.noteId === saved[0]);
       if (first) {
@@ -220,6 +221,10 @@ export function createMockProvider(): Provider {
 
     async section(ctx, input) {
       await pause(ctx);
+      if (input.table) {
+        const rows = input.notes.slice(0, 5).map((n, i) => `| Option ${String.fromCharCode(65 + i)} | ${n.title.slice(0, 40).replace(/\|/g, '/')} [${n.noteId}] | ${i % 2 ? 'not stated' : `${(i + 1) * 10} EUR a month [${n.noteId}]`} |`);
+        return ['| Option | What the source says | Price |', '| --- | --- | --- |', ...rows].join('\n');
+      }
       // every 7th note id is left out of the first draft (so the moderator has something to find); a note the moderator added is always used
       const added = new Set((input.hints ?? []).map((x) => x.noteId));
       const left = input.notes.filter((n) => added.has(n.noteId) || Number(n.noteId.slice(1)) % 7 !== 0);

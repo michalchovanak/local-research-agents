@@ -1452,3 +1452,12 @@ mark.ann--note { text-decoration: underline dotted; text-decoration-thickness: 2
 .c-title .annmark { display: flex; width: fit-content; }
 .capsule .capbtn--notes, .capsule .capbtn--export { white-space: nowrap; }
 @media (max-width: 640px) { .capsule .capbtn--export .btn-label { display: none; } }
+
+/* a table inside a report (the comparison table): scrolls sideways on a narrow page instead of squeezing its columns */
+.md-table { overflow-x: auto; margin: 14px 0 18px; border-radius: var(--r-ctl); box-shadow: inset 0 0 0 1px var(--separator); }
+.md-table table { width: 100%; border-collapse: collapse; font-size: var(--fs-ui); line-height: 1.4; }
+.md-table th, .md-table td { padding: 9px 12px; text-align: left; vertical-align: top; border-bottom: 1px solid var(--separator); }
+.md-table thead th { font-weight: 600; color: var(--text-secondary); white-space: nowrap; }
+.md-table tbody th { font-weight: 600; }
+.md-table tbody tr:last-child th, .md-table tbody tr:last-child td { border-bottom: 0; }
+@media print { .md-table { overflow: visible; box-shadow: none; } .md-table th, .md-table td { border-bottom: 1px solid #bbb; } }

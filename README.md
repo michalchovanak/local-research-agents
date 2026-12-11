@@ -25,6 +25,8 @@ quite ask. This one involves you more instead:
 - **Before the run** you add your context. The team treats it as fact and marks it in the report.
 - **At the start** the editor asks a few questions whose answers would change the result.
 - **During the run** you can mark any note as wrong, important or worth following up.
+- **Any time** you can pause a run and resume it later from the same step. A run cut off by a crash
+  or by closing the app is paused, not lost.
 - **Afterwards** every sentence points to a note and every note to its source, so you can check
   the team instead of trusting it.
 - **On the finished report** you keep working: highlight passages and write your own comments on

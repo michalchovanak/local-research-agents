@@ -5,10 +5,12 @@ import { parallelism } from './engine/parallel.ts';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { probeModels, llmUrl } from './engine/llm.ts';
-import { LmsError, getModelState, loadModel, noModelMessage, unloadModels } from './engine/lms.ts';
+import { LmsError, getModelState, loadModel, noModelMessage, unloadModels, unloadOurModels } from './engine/lms.ts';
 import { localServer, localServerManaged, noControlMessage } from './engine/local-server.ts';
-import { startRun } from './engine/run.ts';
+import { resumeRun, startRun } from './engine/run.ts';
 import { parseFocus } from './engine/lenses.ts';
+import { RunAbort } from './engine/abort.ts';
+import { parseFormat } from './engine/format.ts';
 import { KeyChangeError, PROVIDER_IDS, ProviderError, acknowledge, getActive, isCloud, isProviderId, listModels, providerStatus, readSettings, removeKey, saveKey, scrub, setActive } from './engine/providers.ts';
 import type { ProviderId } from './engine/providers.ts';
 import { HumanError, applyHumanBody, commentOnFinished } from './engine/humanflow.ts';
@@ -36,6 +38,7 @@ import {
   readNote,
   readReport,
   recoverRuns,
+  reopenRun,
   subscribe,
   webRoot,
   NOTE_ID_RE,
@@ -448,6 +451,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       }
       const parsedFocus = parseFocus(body.focus);
       if (!parsedFocus.ok) return fail(res, 400, parsedFocus.error);
+      const parsedFormat = parseFormat(body.format);
+      if (!parsedFormat.ok) return fail(res, 400, parsedFormat.error);
       let intakeWaitSec = intakeWaitDefault(depth);
       if (body.intakeWaitSec !== undefined && body.intakeWaitSec !== null) {
         const w = typeof body.intakeWaitSec === 'number' ? body.intakeWaitSec : typeof body.intakeWaitSec === 'string' && body.intakeWaitSec.trim() ? Number(body.intakeWaitSec) : NaN;
@@ -485,6 +490,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         context,
         intakeWaitSec,
         focus: parsedFocus.focus,
+        format: parsedFormat.format,
       });
       return sendJson(res, 201, h.run);
     }
@@ -561,8 +567,58 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   }
   if (sub === 'stop' && parts.length === 3) {
     if (method !== 'POST') return fail(res, 405, 'method not allowed');
-    getHandle(id)?.requestStop();
+    const live = getHandle(id);
+    if (live) live.requestStop();
+    else if (run.status === 'paused') reopenRun(id)?.finish('stopped', 'Stopped while it was paused'); // what it has so far stays as its result
     return sendJson(res, 200, getRun(id));
+  }
+  if (sub === 'pause' && parts.length === 3) {
+    if (method !== 'POST') return fail(res, 405, 'method not allowed');
+    const live = getHandle(id);
+    if (!live || live.run.status !== 'running') return fail(res, 409, run.status === 'paused' ? 'the run is already paused' : 'the run is not active');
+    live.requestPause('user');
+    void freeModelWhenPaused(id);
+    return sendJson(res, 202, { ...live.run, pausing: true });
+  }
+  if (sub === 'resume' && parts.length === 3) {
+    if (method !== 'POST') return fail(res, 405, 'method not allowed');
+    if (run.status !== 'paused') return fail(res, 409, getHandle(id)?.pauseRequested ? 'the run is still finishing its current step; try again in a moment' : 'the run is not paused');
+    if (activeRun()) return fail(res, 409, 'a run is already active');
+    let b: Record<string, unknown> = {};
+    try {
+      const text = await readBody(req, 10_000);
+      const parsed = text.trim() ? JSON.parse(text) : {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) b = parsed as Record<string, unknown>;
+    } catch {
+      return fail(res, 400, 'request body must be a JSON object');
+    }
+    let model: string | undefined;
+    if (!run.mock) {
+      if (isCloud(run.provider)) {
+        const c = await cloudStart(run.provider as ProviderId, run.model, b.cloudAck === true);
+        if (c.error) return sendJson(res, c.status, c.error);
+      } else {
+        // the model this session unloaded when the run was paused is loaded again
+        let ms = await getModelState();
+        if (noModelMessage(ms) && localServerManaged() && freedForPause.get(id)) {
+          try {
+            ms = await loadModel(freedForPause.get(id), undefined);
+          } catch (e) {
+            if (e instanceof LmsError) return fail(res, e.status, e.message);
+            throw e;
+          }
+        }
+        const why = noModelMessage(ms);
+        if (why) return fail(res, 409, why);
+        model = ms.selected as string;
+      }
+      if (activeRun()) return fail(res, 409, 'a run is already active');
+    }
+    freedForPause.delete(id);
+    syncSettings();
+    const h = resumeRun(id, { model });
+    if (!h) return fail(res, 409, 'the run is not paused');
+    return sendJson(res, 200, h.run);
   }
   if (sub === 'human' && parts.length === 3) {
     if (method !== 'POST') return fail(res, 405, 'method not allowed');
@@ -638,6 +694,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       depth,
       context: run.context ?? null,
       focus: run.focus ?? null,
+      format: run.format ?? null,
       intakeWaitSec: clampNum(b.intakeWaitSec, 0, 0, MAX_INTAKE_WAIT_SEC),
       continuedFrom: id,
     });
@@ -696,6 +753,31 @@ export function sameOrigin(req: http.IncomingMessage): boolean {
   return o.protocol === 'http:' && o.host === host && ['127.0.0.1', 'localhost', '[::1]'].includes(o.hostname);
 }
 
+/** run id -> the model this session unloaded when that run was paused (loaded again when it is resumed) */
+const freedForPause = new Map<string, string>();
+
+/** A pause frees the model: once the run has stopped at its checkpoint, the models this session loaded are unloaded. */
+async function freeModelWhenPaused(id: string): Promise<void> {
+  const end = Date.now() + 30 * 60_000;
+  while (Date.now() < end) {
+    const r = getRun(id);
+    if (!r || r.status === 'finished') return;
+    if (r.status === 'paused') break;
+    await new Promise((res) => setTimeout(res, 250));
+  }
+  const r = getRun(id);
+  if (!r || r.status !== 'paused' || r.pauseReason !== 'user' || r.mock || isCloud(r.provider) || activeRun() || shuttingDown) return;
+  try {
+    const keys = await unloadOurModels();
+    if (keys.length) {
+      freedForPause.set(id, keys.includes(r.model) ? r.model : keys[0]);
+      console.log(`paused: unloaded ${keys.join(', ')}`);
+    }
+  } catch (e) {
+    console.error('could not free the model after the pause:', e instanceof Error ? e.message : e);
+  }
+}
+
 let shuttingDown = false;
 const defaultExit = (): void => {
   theServer?.closeAllConnections();
@@ -726,11 +808,16 @@ export function shutdown(): Promise<void> {
     try {
       const h = activeRun();
       if (h) {
-        h.requestStop();
+        // the run is paused, not stopped: its checkpoint stays in the run folder and it can be resumed at the next start
+        h.requestPause('shutdown');
         const end = Date.now() + runWaitMs;
         while (activeRun() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
         const still = activeRun();
-        if (still) still.finish('stopped', 'the app was shut down');
+        if (still) {
+          // a model call that takes longer than the wait: it is cut off, and the run goes on from its last checkpoint
+          still.pause('shutdown', 'The app was closed while this run was working');
+          still.abort.abort(new RunAbort('stopped', 'the app was shut down'));
+        }
       }
       if (downloadActive()) resetDownload();
       await stopServices();
@@ -796,7 +883,7 @@ if (import.meta.main) {
     process.env.LRA_SEARXNG_URL ||= 'http://127.0.0.1:8899'; // the project's own container mapping
   }
   const n = recoverRuns();
-  if (n) console.log(`marked ${n} interrupted run(s) as finished (server restarted)`);
+  if (n) console.log(`${n} run(s) were interrupted when the server last stopped: paused where a checkpoint exists, else finished`);
   const port = Number(process.env.PORT || 4317);
   startServer(port)
     .then((s) => {

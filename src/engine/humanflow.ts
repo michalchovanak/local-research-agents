@@ -125,7 +125,7 @@ export async function waitForAnswers(h: RunHandle, ids: string[], ms: number): P
       if (mine.every((q) => q.status !== 'open')) return mine.some((q) => q.status === 'answered') ? 'answered' : 'skipped';
       if (hs.continueRequested) return 'skipped';
       if (timedOut) return 'timeout';
-      if (h.stopRequested || h.abort.signal.aborted) return 'timeout';
+      if (h.stopRequested || h.pauseRequested || h.abort.signal.aborted) return 'timeout';
       await Promise.race([hs.changed(), slept, aborted]);
     }
   } finally {
@@ -134,8 +134,9 @@ export async function waitForAnswers(h: RunHandle, ids: string[], ms: number): P
 }
 
 /** Right after the task is read: the editor may ask; the engine waits up to `intakeWaitSec` for the answers. */
-export async function humanIntake(h: RunHandle, ctx: Ctx, p: Provider): Promise<void> {
+export async function humanIntake(h: RunHandle, ctx: Ctx, p: Provider, onAsked?: () => void): Promise<void> {
   const ids = await askHumanQuestions(h, ctx, p, 'intake');
+  onAsked?.(); // from here on a paused run does not ask its first questions again
   const wait = h.run.intakeWaitSec ?? 0;
   if (!ids.length || wait <= 0) return;
   const until = new Date(Date.now() + wait * 1000).toISOString();

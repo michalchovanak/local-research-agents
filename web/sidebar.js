@@ -94,7 +94,7 @@ async function askQuit() {
   $('st-error').hidden = true;
   const ok = await confirmDialog({
     title: 'Quit Local Research Agents?',
-    body: (running ? 'The research run that is active will be stopped. ' : '') +
+    body: (running ? 'The research run that is active will be paused; you can resume it from the library next time. ' : '') +
       (localServerId() === 'splash'
         ? 'The app will stop the search container and Docker if it started them, and then close. Splash keeps running in Terminal; the app never starts or stops it.'
         : localServerId() !== 'lmstudio'

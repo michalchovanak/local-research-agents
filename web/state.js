@@ -38,7 +38,10 @@ export function initialState() {
     runId: null,
     task: '',
     focus: null, // run.started.focus: { lens: 'more' | 'less' } or null
-    status: 'idle', // idle | running | finished
+    status: 'idle', // idle | running | paused | finished
+    pausedAt: null, // ts of run.paused while the run is paused
+    pauseReason: null, // user | interrupted | model | shutdown
+    pausedMs: 0, // time spent paused so far (not counted as elapsed)
     reason: null,
     message: null,
     mock: false,
@@ -358,7 +361,33 @@ function reduce(state, ev) {
       };
       break;
     }
+    case 'run.paused': {
+      s.status = 'paused';
+      s.pausedAt = str(ev.ts, 40) || null;
+      s.pauseReason = str(d.reason, 32) || 'user';
+      s.message = d.message ? str(d.message, 300) : null;
+      for (const a of s.agents) patchAgent(s, a.id, { status: '' });
+      pushFeed(s, ev, 'Paused', s.message);
+      break;
+    }
+    case 'run.resumed': {
+      const from = Date.parse(s.pausedAt);
+      const to = Date.parse(ev.ts);
+      if (Number.isFinite(from) && Number.isFinite(to)) s.pausedMs += Math.max(0, to - from);
+      s.status = 'running';
+      s.pausedAt = null;
+      s.pauseReason = null;
+      s.message = null;
+      pushFeed(s, ev, 'Resumed', null);
+      break;
+    }
     case 'run.finished': {
+      if (s.status === 'paused') { // stopped while it was paused
+        const from = Date.parse(s.pausedAt);
+        const to = Date.parse(ev.ts);
+        if (Number.isFinite(from) && Number.isFinite(to)) s.pausedMs += Math.max(0, to - from);
+        s.pausedAt = null;
+      }
       s.status = 'finished';
       s.finishedAt = str(ev.ts, 40) || null;
       s.reason = str(d.reason, 32) || 'done';

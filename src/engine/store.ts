@@ -6,9 +6,10 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { SOURCE_TYPES } from './types.ts';
 import { RunAbort } from './abort.ts';
-import type { DepthPreset, EventType, FinishReason, Note, Run, SourceType, Verdict, WoaEvent } from './types.ts';
+import type { DepthPreset, EventType, FinishReason, Note, PauseReason, Question, Run, SourceType, Verdict, WoaEvent } from './types.ts';
 import { HumanState, WEAK_FLAGGED } from './human.ts';
 import type { Focus } from './lenses.ts';
+import type { ReportFormat } from './format.ts';
 import { annotationCount } from './annotations.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -60,6 +61,10 @@ export class RunHandle {
   noteSeq = 0;
   reportVersion = 0;
   stopRequested = false;
+  /** set by a pause request: the run stops at its next checkpoint, after the model call that is in flight */
+  pauseRequested = false;
+  /** why the pause was asked for */
+  pauseReason: PauseReason = 'user';
   /** aborted (with a RunAbort as reason) on stop request and on the time limit, so in-flight LLM requests end at once */
   readonly abort = new AbortController();
   startMs = Date.now();
@@ -142,8 +147,36 @@ export class RunHandle {
     this.run.status = 'finished';
     this.run.reason = reason;
     this.run.finishedAt = new Date().toISOString();
+    delete this.run.pausedAt;
+    delete this.run.pauseReason;
     this.emit('run.finished', undefined, message ? { reason, message } : { reason });
     handles.delete(this.run.id);
+    clearRunState(this.run.id);
+    for (const fn of [...finishListeners]) {
+      try {
+        fn(this.run);
+      } catch {
+        /* a broken listener must not break the run */
+      }
+    }
+  }
+
+  /** The run stops working but is not over: its checkpoint stays in the run folder and `resumeRun` goes on from it. */
+  pause(reason: PauseReason, message?: string): void {
+    if (this.run.status !== 'running') return;
+    this.run.status = 'paused';
+    this.run.pausedAt = new Date().toISOString();
+    this.run.pauseReason = reason;
+    this.run.elapsedMs = Math.max(0, Date.now() - this.startMs);
+    this.emit('run.paused', undefined, message ? { reason, message } : { reason });
+    handles.delete(this.run.id);
+  }
+
+  /** Ask the run to pause at its next checkpoint. In-flight model calls are left to finish. */
+  requestPause(reason: PauseReason = 'user'): void {
+    this.pauseRequested = true;
+    this.pauseReason = reason;
+    this.human.poke();
   }
 
   requestStop(): void {
@@ -163,7 +196,7 @@ export function titleOfReport(text: string): string | null {
   return m ? m[1].trim() || null : null;
 }
 
-export function createRun(o: { task: string; maxRounds: number; maxMinutes: number; mock: boolean; model: string; provider?: string; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null }): RunHandle {
+export function createRun(o: { task: string; maxRounds: number; maxMinutes: number; mock: boolean; model: string; provider?: string; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null; format?: ReportFormat | null }): RunHandle {
   const id = newId();
   const run: Run = {
     id,
@@ -191,6 +224,7 @@ export function createRun(o: { task: string; maxRounds: number; maxMinutes: numb
     intakeWaitSec: o.intakeWaitSec ?? 0,
     ...(o.continuedFrom ? { continuedFrom: o.continuedFrom } : {}),
     ...(o.focus ? { focus: o.focus } : {}),
+    ...(o.format && o.format !== 'report' ? { format: o.format } : {}),
   };
   mkdirSync(join(runDir(id), 'drawer'), { recursive: true });
   const h = new RunHandle(run);
@@ -198,6 +232,13 @@ export function createRun(o: { task: string; maxRounds: number; maxMinutes: numb
   appendFileSync(join(runDir(id), 'events.jsonl'), '');
   handles.set(id, h);
   return h;
+}
+
+const finishListeners = new Set<(run: Run) => void>();
+/** Called after a run has finished (not when it pauses). The queue uses it to start the next run. */
+export function onRunFinished(fn: (run: Run) => void): () => void {
+  finishListeners.add(fn);
+  return () => finishListeners.delete(fn);
 }
 
 export function activeRun(): RunHandle | null {
@@ -294,18 +335,110 @@ export function readEvents(id: string, since = 0): WoaEvent[] {
   return out;
 }
 
-/** Marks runs left in "running" by a previous process as finished with an error. */
+/**
+ * Runs left in "running" by a previous process (a crash, a restart, a force quit). One that has a checkpoint becomes
+ * paused and can be resumed from it; one that never got as far as a checkpoint is finished with an error.
+ */
 export function recoverRuns(): number {
   let count = 0;
   for (const r of listRuns()) {
     if (r.status !== 'running' || handles.has(r.id)) continue;
-    const h = new RunHandle(r);
+    const { annotationCount: _a, ...run } = r;
+    const h = new RunHandle(run as Run);
     const evs = readEvents(r.id);
     h.seq = evs.length ? evs[evs.length - 1].seq : 0;
-    h.finish('error', 'server restarted');
+    const state = readRunState(r.id);
+    if (state) {
+      // the time it worked is not known exactly: the last event is the latest moment it was certainly working
+      const last = evs.length ? Date.parse(evs[evs.length - 1].ts) : NaN;
+      h.startMs = Date.now() - Math.max(0, (Number.isFinite(last) ? last : Date.now()) - (state.startedMs || Date.parse(r.startedAt)));
+      h.pause('interrupted', 'The app was closed or restarted while this run was working');
+    } else h.finish('error', 'server restarted');
     count++;
   }
   return count;
+}
+
+// ---- the checkpoint of a run that is working (runs/<id>/state.json) ----
+
+export type RunStage = 'plan' | 'scout' | 'review' | 'write';
+export interface RunState {
+  version: 1;
+  /** the round of THIS run that is in progress (1 = its first) */
+  n: number;
+  /** what the round does next: plan its questions, research them, review the notes, write and judge the report */
+  stage: RunStage;
+  /** the first questions to the requester were asked (they are not asked again after a pause) */
+  intakeAsked: boolean;
+  /** the questions of round n (stage scout and later), else those of the round before */
+  questions: Question[];
+  /** the judge's last list of what is missing */
+  missing: string[];
+  /** every question asked so far, for the follow-up duplicate check */
+  asked: string[];
+  /** open threads from the moderator of the round before */
+  threads: string[];
+  gaps: unknown;
+  /** stage scout: the questions each scout has finished, and what a scout that is done told the team */
+  done: Record<string, string[]>;
+  summaries: Record<string, string>;
+  searches: { total: number; blocked: number };
+  /** when this stretch of work began, as a time on the run's own clock (now minus the time worked so far) */
+  startedMs: number;
+}
+
+const statePath = (id: string) => join(runDir(id), 'state.json');
+
+export function writeRunState(h: RunHandle, s: RunState): void {
+  try {
+    writeJsonAtomic(statePath(h.run.id), s);
+  } catch (e) {
+    console.error('could not write the run checkpoint:', e instanceof Error ? e.message : e);
+  }
+}
+
+export function readRunState(id: string): RunState | null {
+  if (!RUN_ID_RE.test(id)) return null;
+  try {
+    const j = JSON.parse(readFileSync(statePath(id), 'utf8')) as RunState;
+    if (j && j.version === 1 && Number.isInteger(j.n) && j.n >= 1 && ['plan', 'scout', 'review', 'write'].includes(j.stage) && Array.isArray(j.questions)) return j;
+  } catch {
+    /* missing or torn: no checkpoint */
+  }
+  return null;
+}
+
+export function clearRunState(id: string): void {
+  try {
+    rmSync(statePath(id), { force: true });
+  } catch {
+    /* nothing to remove */
+  }
+}
+
+/**
+ * A paused run brought back as a live handle: the event sequence, the human state, the note counter, the report version
+ * and the verdict counts are rebuilt from the run folder, and it is registered as the active run. Null when it is not paused.
+ */
+export function reviveRun(runId: string): RunHandle | null {
+  if (handles.has(runId)) return null;
+  const run = getRun(runId);
+  if (!run || run.status !== 'paused') return null;
+  const h = new RunHandle(run);
+  const evs = readEvents(runId);
+  h.seq = evs.length ? evs[evs.length - 1].seq : 0;
+  h.human = HumanState.fromEvents(evs);
+  const notes = listNotes(runId);
+  h.noteSeq = notes.reduce((m, n) => Math.max(m, Number(n.noteId.slice(1)) || 0), 0);
+  h.reportVersion = evs.filter((e) => e.type === 'report.updated').length;
+  h.seedStats(notes);
+  h.startMs = Date.now() - Math.max(0, run.elapsedMs ?? 0);
+  run.status = 'running';
+  run.pausedAt = null;
+  run.pauseReason = null;
+  handles.set(runId, h);
+  h.saveRun();
+  return h;
 }
 
 // ---- notes ----

@@ -112,6 +112,7 @@ Keep the app inside the project folder; it finds the project from its own locati
   Docker (OrbStack or Docker Desktop). On quit it shuts down what it started itself and nothing
   else: the model it loaded is unloaded, and Docker is stopped unless you started containers of
   your own in it in the meantime. The same happens when the app crashes or is force quit.
+  A research run that is active at that moment is paused, not lost: resume it from the library.
 - A model server you started yourself (Ollama, llama.cpp, Splash) and a model you loaded in LM
   Studio yourself keep running.
 - With `npm start`, Ctrl+C or closing the Terminal window unloads the model you loaded from the

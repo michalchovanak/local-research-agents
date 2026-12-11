@@ -6,6 +6,7 @@ import type { ChatMessage } from './llm.ts';
 import { extractJsonAll } from './json.ts';
 import { RunAbort } from './abort.ts';
 import { fetchPage, SearchRateLimited, webSearch } from './tools.ts';
+import { formatJudgeBlock, formatOutlineBlock, formatRecommendBlock, formatSectionBlock } from './format.ts';
 import type { FetchedPage, SearchResult } from './tools.ts';
 import {
   editorAskSystem,
@@ -694,6 +695,7 @@ export function createLlmProvider(model: string): Provider {
         const r = await harvestQuestion(ctx, st, q);
         noNote += r.noNote;
         failed += r.failed;
+        if (!opts?.followup) ctx.onQuestionDone?.(agent, q);
       }
       if (opts?.followup) {
         // the follow-up questions: no lead hops and no model summary (one level deep; the sentence is built from the notes)
@@ -827,7 +829,7 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}Usable notes:\n${wrapUntrusted(list, 12000)}\n\n` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${formatOutlineBlock(ctx.format)}Usable notes:\n${wrapUntrusted(list, 12000)}\n\n` +
             (input.missing.length ? `Still missing according to the judge:\n${input.missing.slice(0, 6).map((m) => `- ${m}`).join('\n')}\n\n` : '') +
             (input.uncovered.length ? `Lenses without a usable note: ${input.uncovered.join(', ')}\n\n` : '') +
             `Reply with JSON only: {"title": "...", "sections": [{"heading": "...", "noteIds": ["n001"]}]}`,
@@ -845,7 +847,7 @@ export function createLlmProvider(model: string): Provider {
       return editorCall(
         ctx,
         editorSectionSystem(new Date(), input.heading, !!block),
-        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${sectionFocusLine(ctx.focus, input.notes.map((n) => n.lens))}${gaveUpBlock(input.gaveUp)}${instructionBlock(view?.instructionsFor(input.heading) ?? [])}Today is ${todayInfo().iso}. Items dated after today are planned, not past.\n\nSection heading: ${input.heading}\n\nNotes for this section (use only these):\n${wrapUntrusted(listing, 26000)}\n\n` +
+        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${sectionFocusLine(ctx.focus, input.notes.map((n) => n.lens))}${gaveUpBlock(input.gaveUp)}${instructionBlock(view?.instructionsFor(input.heading) ?? [])}${formatSectionBlock(ctx.format, !!input.table)}Today is ${todayInfo().iso}. Items dated after today are planned, not past.\n\nSection heading: ${input.heading}\n\nNotes for this section (use only these):\n${wrapUntrusted(listing, 26000)}\n\n` +
           (input.hints?.length
             ? `Notes the moderator added to this section after the first draft (each one MUST be cited with its id):\n${input.hints.map((x) => `- ${x.noteId} (${x.kind}): ${x.reason}`).join('\n')}\n` +
               `When such a note contradicts another note or the report, state the disagreement between the sources plainly, naming both and citing both; never pick a winner silently and never blend them. A new fact gets its own sentence; a consequence is stated as the note's source says it.\n\n`
@@ -865,7 +867,7 @@ export function createLlmProvider(model: string): Provider {
       return editorCall(
         ctx,
         editorRecommendSystem(new Date(), !!block),
-        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${instructionBlock(view?.instructionsFor('Recommendation') ?? [])}Finished sections:\n${wrapUntrusted(body, 16000)}\n\nNotes cited in them:\n${notes.map((n) => `- ${n.noteId} (${n.verdict}${n.weakReasons?.length ? ', hedge: ' + plainHedge(n.weakReasons, n.url) : ''}): ${n.title}`).join('\n')}\n\n` +
+        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${instructionBlock(view?.instructionsFor('Recommendation') ?? [])}${formatRecommendBlock(ctx.format)}Finished sections:\n${wrapUntrusted(body, 16000)}\n\nNotes cited in them:\n${notes.map((n) => `- ${n.noteId} (${n.verdict}${n.weakReasons?.length ? ', hedge: ' + plainHedge(n.weakReasons, n.url) : ''}): ${n.title}`).join('\n')}\n\n` +
           (opts?.shorten
             ? `Your previous draft is below. Item(s) ${opts.shorten.items.join(', ')} have more than ${opts.shorten.maxSentences} sentences. Rewrite the WHOLE recommendation with at most ${opts.shorten.maxSentences} sentences per item: the action, the one or two strongest cited facts, the concrete first step. Drop the other facts. Keep the numbering.\n\nPrevious draft:\n${wrapUntrusted(opts.shorten.previous, 6000)}\n\nWrite the shortened recommendation now.`
             : `Today is ${todayInfo().iso}. Write the recommendation now: 4 to 6 numbered items, each at most 4 sentences.`),
@@ -941,7 +943,7 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${gaveUpBlock(ctx.gaveUp)}Report to judge:\n${wrapUntrusted(report, 14000)}\n\n` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${gaveUpBlock(ctx.gaveUp)}${formatJudgeBlock(ctx.format)}Report to judge:\n${wrapUntrusted(report, 14000)}\n\n` +
             `Reply with JSON only: {"score": 0-10, "missing": ["research question", ...]}`,
         },
       ];

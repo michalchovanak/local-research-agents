@@ -518,6 +518,8 @@ caused by one agent.
 | `human.resumed` | – | `{ reason: "answered" \| "timeout" \| "skipped" }` (`skipped` also when the requester pressed continue) |
 | `human.commented` | – | `{ id: "h001", target, tag, text, round, by: "human", effect? }` (`tag` is `null` when only text was given; `effect`: `"flagged"` or `"pinned"` when a tag changed a note) |
 | `human.resolved` | `editor` | `{ inputId, action, by: "editor", reply, effects }`; `effects`: `{ factId?, fact?, question?, lens?, noteId?, section?, instruction? }` (`fact`, `lens`, `instruction` additive) |
+| `run.paused` | – | `{ reason: "user"\|"shutdown"\|"interrupted"\|"model", message? }`; the run is not over, `run.resumed` or `run.finished` (stopped while paused) follows |
+| `run.resumed` | – | `{ round, stage: "plan"\|"scout"\|"review"\|"write" }`: where the work goes on |
 | `run.finished` | – | `{ reason: "done"\|"max_rounds"\|"max_time"\|"stopped"\|"error", message? }` |
 
 Clients must ignore unknown event types and unknown fields in `data`.
@@ -543,7 +545,7 @@ Clients must ignore unknown event types and unknown fields in `data`.
 ## Run (run.json and API shape)
 
 ```json
-{ "id": "...", "task": "...", "status": "running" | "finished",
+{ "id": "...", "task": "...", "status": "running" | "paused" | "finished",
   "reason": null, "startedAt": "...", "finishedAt": null,
   "maxRounds": 6, "maxMinutes": 480, "mock": false, "model": "...",
   "round": 2, "lastScore": 5, "eventCount": 143,
@@ -552,6 +554,11 @@ Clients must ignore unknown event types and unknown fields in `data`.
   "provider": "local" | "openai" | "gemini" | "anthropic" | "mock" | null,
   "usage": { "inputTokens": 0, "outputTokens": 0, "calls": 0 } }
 ```
+
+`format` (`"summary"` or `"table"`) is present when the requester chose another result than the full report; it is
+announced in `run.started.data.format` and kept by a continued run. A paused run has `pausedAt`, `pauseReason`
+(`"user"`, `"shutdown"`, `"interrupted"` or `"model"`) and `elapsedMs` (the time worked so far, which is what the time
+limit counts); `reason` and `finishedAt` stay `null`.
 
 `provider` and `model` are set when the run starts (`run.started.data.provider` too). `usage` is summed over every model call of
 the run, local runs included. No money is computed.
@@ -615,9 +622,11 @@ All JSON unless noted. Errors: `{ "error": "message" }` with a 4xx/5xx status.
 | `PUT /api/settings` | `{ settings: { KEY: value \| null, ... } }` | The same snapshot after writing. All values are validated first and nothing is written if one is wrong: `400` for an unknown key or a bad value, `409` for a setting locked by the environment or while a run is active, `403` foreign origin, `405` other methods. `null` puts a setting back to its default (the line leaves the file) |
 | `POST /api/shutdown` | | `202 { ok, stopping }`; managed mode only (`409` otherwise); `403` for a foreign `Origin` |
 | `GET /api/runs` | | `Run[]`, newest first |
-| `POST /api/runs` | `{ task, depth?, maxRounds?, maxMinutes?, mock?, context?, intakeWaitSec?, focus? }` | `201 Run`; `409` if a run is active; `400` if task empty, `depth` is not one of the presets, or `focus` is not an object of lens id -> `"more"` | `"less"`. `depth` presets: `quick` = 2 rounds / 45 min, `standard` = 4 / 150, `overnight` = 8 / 480; explicit `maxRounds` / `maxMinutes` win; without `depth` the defaults are 6 / 480 and `depth` is `null` |
+| `POST /api/runs` | `{ task, depth?, maxRounds?, maxMinutes?, mock?, context?, intakeWaitSec?, focus?, format? }` | `201 Run`; `409` if a run is active; `400` if task empty, `format` is not `report`, `summary` or `table`, `depth` is not one of the presets, or `focus` is not an object of lens id -> `"more"` | `"less"`. `depth` presets: `quick` = 2 rounds / 45 min, `standard` = 4 / 150, `overnight` = 8 / 480; explicit `maxRounds` / `maxMinutes` win; without `depth` the defaults are 6 / 480 and `depth` is `null` |
 | `GET /api/runs/:id` | | `Run` |
-| `POST /api/runs/:id/stop` | | `Run` |
+| `POST /api/runs/:id/stop` | | `Run`. A paused run is finished at once with reason `stopped` |
+| `POST /api/runs/:id/pause` | | `202 Run` plus `pausing: true`; the run becomes `paused` at its next checkpoint, after the model calls in flight. `409` when it is not active |
+| `POST /api/runs/:id/resume` | `{ cloudAck? }` | `200 Run`, running again in the same run. `409` when it is not paused, another run is active or no model is loaded (a model this session unloaded at the pause is loaded again first) |
 | `DELETE /api/runs/:id` | | `200 { ok: true, id }` after removing the run's folder. `403` for a foreign `Origin` / `Sec-Fetch-Site: cross-site\|same-site` (same check as `/api/shutdown`), `400` for an id that does not match `YYYYMMDD-HHMMSS-xxxx`, `404` if unknown, `409` if the run is active |
 | `POST /api/runs/:id/human` | `{ kind: "answer", questionId, answer }`, `{ kind: "skip", questionId }`, `{ kind: "continue" }` or `{ kind: "comment", target, tag?, text? }` | `201` + the created event (`200 { kind: "continue", ok, waiting }` for continue); `400` bad body, `403` foreign origin, `404` unknown run / question / note, `409` already answered, or (finished run) anything but a comment |
 | `POST /api/runs/:id/continue` | `{ maxRounds?, maxMinutes?, depth?, intakeWaitSec?, mock? }` | `201 Run` of a new run with `continuedFrom`; `409` if this run or another is active; `403` foreign origin |
@@ -635,9 +644,25 @@ SSE: first replays stored events with `seq > since`, then pushes live ones. Each
 message is `id: <seq>` and `data: <event JSON>` with the default event name. A
 comment line `: ping` is sent every 15 s. The stream stays open after `run.finished`.
 
-Only one run can be active at a time. If the server starts and finds a run with
-`status: "running"`, it marks it finished with reason `error`, message
-`"server restarted"`.
+Only one run can be active at a time; paused runs do not count.
+
+### Pause, resume and the checkpoint
+
+While a run works it keeps `runs/<id>/state.json`: `{ version: 1, n, stage, intakeAsked, questions, missing, asked,
+threads, gaps, done, summaries, searches, startedMs }`. `n` is the round of this run in progress and `stage` what it
+does next (`plan`, `scout`, `review`, `write`). The file is written at the start of every stage, after every question
+a scout finishes (`done`: agent id -> question texts) and when a scout has told the team its summary (`summaries`).
+It is removed when the run finishes.
+
+A pause request sets a flag that every checkpoint of the engine reads: no new model call or tool call starts, the
+calls in flight finish, and the run emits `run.paused`. Resume rebuilds the handle from the run folder (event
+sequence, human state, note counter, verdict counts), emits `run.resumed` and enters the round loop at the saved
+stage: finished questions are not researched again, reviewed notes are not reviewed again, and sections already
+written come from the section cache. The clock starts at now minus `elapsedMs`.
+
+If the server starts and finds a run with `status: "running"`, it pauses it with reason `interrupted` when the run
+has a checkpoint, and otherwise marks it finished with reason `error`, message `"server restarted"`. A run whose
+model server stops answering (a failed call, and `/v1/models` unreachable) is paused with reason `model`.
 
 ## Settings (lra.config)
 
@@ -829,7 +854,8 @@ Start (in the background; the HTTP server is already up and the page shows progr
 
 Shutdown (`SIGINT`, `SIGTERM`, `SIGHUP`, `POST /api/shutdown`, or the process that started the server going away,
 which is checked every 2 s so a crashed or force-quit app leaves nothing behind; a second signal exits at once):
-stop the active run (`requestStop`, wait up to 20 s for the current step, then mark it `stopped`); `lms unload <key>`
+pause the active run (wait up to 20 s for the current step; a call that takes longer is cut off and the run goes on
+from its last checkpoint; `pauseReason: "shutdown"`); `lms unload <key>`
 for each model this session loaded; `lms server stop` only if this session started the server; `docker stop <container>`
 only if this session started it; stop the Docker engine app only if this session opened it (`orbctl stop` and a quit
 of the OrbStack app, or `docker desktop stop`), and only when every container still running in it started within

@@ -114,6 +114,37 @@ function build() {
   depth.append(cards);
   f.depth = depth;
 
+  // the shape of the result: its own choice, apart from the question
+  const fmt = h('fieldset', 'focus');
+  fmt.append(h('legend', 'label', 'Result'));
+  const fmtHelp = h('p', 'help', FORMATS[0][2]);
+  fmtHelp.id = 'format-help';
+  const fmtRow = h('div', 'focus-row');
+  fmtRow.setAttribute('role', 'radiogroup');
+  fmtRow.setAttribute('aria-label', 'Result');
+  fmtRow.setAttribute('aria-describedby', 'format-help');
+  f.formatChips = {};
+  for (const [id, label] of FORMATS) {
+    const c = h('button', 'chip', label);
+    c.type = 'button';
+    c.setAttribute('role', 'radio');
+    c.addEventListener('click', () => setFormat(id));
+    f.formatChips[id] = c;
+    fmtRow.append(c);
+  }
+  fmtRow.addEventListener('keydown', (e) => {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    const i = FORMATS.findIndex(([id]) => f.formatChips[id] === document.activeElement);
+    if (!step || i < 0) return;
+    e.preventDefault();
+    const next = FORMATS[(i + step + FORMATS.length) % FORMATS.length][0];
+    setFormat(next);
+    f.formatChips[next].focus();
+  });
+  fmt.append(fmtRow, fmtHelp);
+  f.formatHelp = fmtHelp;
+  f.format = 'report';
+
   // research focus: which angles to go deeper on and which to keep brief. A lens is in at most one row; the last choice is remembered.
   const focus = h('fieldset', 'focus');
   focus.append(h('legend', 'label', 'Focus'));
@@ -199,7 +230,7 @@ function build() {
   msg.hidden = true;
   f.msg = msg;
 
-  fm.append(from, field, ctxField, depth, focus, adv, note, actions, msg);
+  fm.append(from, field, ctxField, depth, fmt, focus, adv, note, actions, msg);
   wrap.append(fm);
 
   const recent = h('section', 'recent');
@@ -210,13 +241,32 @@ function build() {
   root.replaceChildren(wrap);
   f.h1 = h1;
   form = f;
+  setFormat('report');
+}
+
+/** What the result looks like. The question and its shape are separate, and the model follows them better apart. */
+const FORMATS = [
+  ['report', 'Full report', 'A recommendation, then a section for each angle, with sources.'],
+  ['summary', 'One-page summary', 'The recommendation and at most three short sections. The research behind it is the same.'],
+  ['table', 'Comparison table', 'A table that compares the options side by side, with a source in every cell, then short sections.'],
+];
+
+function setFormat(id) {
+  const pick = FORMATS.find((x) => x[0] === id) || FORMATS[0];
+  form.format = pick[0];
+  form.formatHelp.textContent = pick[2];
+  for (const [k] of FORMATS) {
+    form.formatChips[k].setAttribute('aria-checked', String(k === pick[0]));
+    form.formatChips[k].setAttribute('aria-pressed', String(k === pick[0]));
+    form.formatChips[k].tabIndex = k === pick[0] ? 0 : -1;
+  }
 }
 
 const FOCUS_KEY = 'woa.focus';
 const DEPTH_MINUTES = { quick: 45, standard: 150, overnight: 480 };
 
 /**
- * Start again: copy an earlier run's task, context, depth, focus and its own rounds and minutes into the form.
+ * Start again: copy an earlier run's task, context, depth, result format, focus and its own rounds and minutes into the form.
  * Nothing is started; the person edits and presses Start. The mock switch and the wait are left as they are.
  */
 function fillFrom(id) {
@@ -236,6 +286,7 @@ function fillFrom(id) {
   }
   f.adv.open = own;
   setFocus(cleanFocus(run.focus) || {});
+  setFormat(run.format || 'report');
   message = '';
   const clear = h('button', 'textbtn', 'Clear the form');
   clear.type = 'button';
@@ -423,6 +474,7 @@ async function start() {
   if (context) body.context = context;
   const focus = cleanFocus(form.focusState);
   if (focus) body.focus = focus;
+  if (form.format !== 'report') body.format = form.format;
   if (form.adv.open) {
     if (form.intake.value !== '') body.intakeWaitSec = Math.max(0, Math.min(600, parseInt(form.intake.value, 10) || 0));
     body.maxRounds = Math.max(1, parseInt(form.rounds.value, 10) || DEPTHS[body.depth].rounds);

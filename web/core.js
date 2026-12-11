@@ -324,6 +324,7 @@ export function depthParts(r) {
 /** Status badge for a run or live state: blue running, green done, orange needs attention (the reason is the label), red error. */
 export function statusTag(status, reason) {
   if (status === 'running') return { label: 'Running', tone: 'blue' };
+  if (status === 'paused') return { label: 'Paused', tone: 'orange' };
   if (status !== 'finished') return null;
   switch (reason) {
     case 'done': return { label: 'Done', tone: 'green' };
@@ -332,6 +333,16 @@ export function statusTag(status, reason) {
     case 'stopped': return { label: 'Stopped', tone: 'gray' };
     case 'error': return { label: 'Error', tone: 'red' };
     default: return { label: reason || 'Finished', tone: 'orange' };
+  }
+}
+
+/** Why a run is paused, in a sentence. */
+export function pauseText(reason, message) {
+  switch (reason) {
+    case 'interrupted': return 'The app was closed or restarted while the team was working. Nothing it had saved is lost.';
+    case 'shutdown': return 'The app was closed while the team was working. Nothing it had saved is lost.';
+    case 'model': return (message || 'The model stopped answering') + '. Start the model again, then resume.';
+    default: return 'You paused the run. The team keeps its notes and goes on from the same step when you resume.';
   }
 }
 

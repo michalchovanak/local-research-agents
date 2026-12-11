@@ -13,12 +13,12 @@ const FILTERS = [
   { id: 'all', label: 'All' },
   { id: 'done', label: 'Done' },
   { id: 'early', label: 'Stopped early' },
-  { id: 'running', label: 'Running' },
+  { id: 'running', label: 'Running or paused' },
 ];
 
 function matches(r, f) {
   if (f === 'all') return true;
-  if (f === 'running') return r.status === 'running';
+  if (f === 'running') return r.status === 'running' || r.status === 'paused';
   if (f === 'done') return r.status === 'finished' && r.reason === 'done';
   return r.status === 'finished' && r.reason !== 'done' && r.reason !== 'error';
 }
@@ -200,7 +200,7 @@ function row(r, reports) {
   tr.dataset.id = r.id;
   const title = runTitle(r);
   const open = h('a', 'ltitle clamp-2', title);
-  open.href = r.status === 'running' ? '#/live' : reports ? '#/report/' + encodeURIComponent(r.id) : '#/live/' + encodeURIComponent(r.id);
+  open.href = r.status === 'running' ? '#/live' : r.status === 'paused' ? '#/live/' + encodeURIComponent(r.id) : reports ? '#/report/' + encodeURIComponent(r.id) : '#/live/' + encodeURIComponent(r.id);
   const first = h('td', 'c-title');
   first.dataset.label = 'Report';
   first.append(open);
@@ -218,7 +218,7 @@ function row(r, reports) {
   tr.append(cell('Date', fmtDate(r.startedAt)));
   const d = depthParts(r);
   tr.append(cell('Depth', d.main, ...(d.sub ? [h('span', 'lsub', d.sub)] : [])));
-  tr.append(cell('Duration', r.status === 'running' ? 'Running' : fmtDuration(runDuration(r))));
+  tr.append(cell('Duration', r.status === 'running' ? 'Running' : r.status === 'paused' ? 'Paused' : fmtDuration(runDuration(r))));
   tr.append(numCell('Notes', typeof r.noteCount === 'number' ? fmtNum(r.noteCount) : '–', ...(typeof r.usableNoteCount === 'number' ? [h('span', 'lsub', fmtNum(r.usableNoteCount) + ' usable')] : [])));
   tr.append(numCell('Score', r.lastScore != null ? `${r.lastScore}/10` : '–'));
   const st = h('td');
@@ -237,6 +237,7 @@ function row(r, reports) {
   } else {
     g.append(iconLink('doc', 'View the log of: ' + title, open.getAttribute('href')));
   }
+  if (r.status === 'paused') g.append(iconLink('play', 'Open to resume: ' + title, '#/live/' + encodeURIComponent(r.id)));
   if (r.status !== 'running' && r.task) g.append(iconLink('again', 'Start again with this task: ' + title, '#/new/' + encodeURIComponent(r.id)));
   if (r.status !== 'running') {
     const del = iconBtn('trash', 'Delete: ' + title, () => remove(r, del));

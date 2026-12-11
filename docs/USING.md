@@ -17,6 +17,10 @@ The **New research** form holds only what you decide for one run:
 - **Focus**: for each of six angles (what others do, studies and reports, new tools and technology,
   where it is heading, costs and prices, legal and risks) you can ask the team to go deeper or to
   keep it brief. The choice is remembered for the next run.
+- **Result**: a full report, a one-page summary (the recommendation and at most three short
+  sections) or a comparison table (the options as rows, with the source of every cell). Say what
+  you want to know in the task and choose the shape here. Whatever you choose, the report does not
+  open with background or close with "future research".
 - **Depth**, and under **Advanced** the number of rounds, the minutes and how long the team waits
   for your answers.
 
@@ -36,6 +40,13 @@ mock switch are not copied.
   editor decides what that changes, and it can send the team into another round.
 - **Questions about public facts:** the scouts look those up themselves. If one reaches your desk
   anyway, it says that the team searched and could not find it.
+- **Pause:** **Pause** in the live view lets the team finish the step it is in and then stops the
+  work without ending the run. A model the app loaded itself is unloaded, so the computer is free.
+  **Resume** goes on from the same step with the same notes; the time limit counts only the time
+  worked. A paused run is in the library under *Running or paused*, and another run can be started
+  meanwhile. Closing the app pauses the active run too, and a run that was cut off by a crash or a
+  restart is found paused the next time, not lost. If the model server goes away in the middle of a
+  run, the run pauses and says so. **Stop** on a paused run ends it with the report it has.
 - **After the run:** continue a finished report with new instructions instead of starting over.
 
 **Your desk** is the one place for the team's questions, your answers, the assumptions it made and

@@ -191,6 +191,7 @@ export function editorOutlineSystem(now: Date = new Date()): string {
     `Give a specific title and 5 to 8 sections, each {"heading", "noteIds"} with ids taken from the list; a note goes in one section. ` +
     `Follow the lens order where it makes sense (what leaders do, what research says, what is new, what is forecast, what it costs and returns, what can go wrong). ` +
     `The last section is always "${NOT_FOUND_HEADING}" (it may have no notes). ` +
+    `Never plan a section of general background the requester already knows ("Introduction", "Background", "Overview"), and never a closing section such as "Conclusion", "Outlook" or "Future research": the report opens with the recommendation and ends with "${NOT_FOUND_HEADING}". ` +
     `When the user message states the requester's research focus, give the lenses to go deeper on the most sections and notes and put them first; fold the lenses to keep brief into one short section. ` +
     `Reply with JSON only: {"title": "...", "sections": [{"heading": "...", "noteIds": ["n001"]}]}`
   );

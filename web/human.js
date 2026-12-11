@@ -10,6 +10,25 @@ const listeners = new Set();
 let localSeq = 0;
 
 export function onHuman(fn) { listeners.add(fn); return () => listeners.delete(fn); }
+
+// Listeners that belong to an element (a comment panel, the continue bar). They end when the element has left the page:
+// checked on every human event and whenever another one is registered, so re-drawing a report many times cannot pile them up.
+const owned = new Set();
+const gone = (o) => !o.el.isConnected && (o.seen || Date.now() - o.born > 5000);
+function sweep() { for (const o of [...owned]) if (gone(o)) o.off(); }
+export function onHumanFor(el, fn) {
+  sweep();
+  const o = { el, seen: el.isConnected, born: Date.now(), off: () => { owned.delete(o); listeners.delete(run); } };
+  const run = () => {
+    if (el.isConnected) { o.seen = true; fn(); }
+    else if (gone(o)) o.off();
+  };
+  owned.add(o);
+  listeners.add(run);
+  return o.off;
+}
+/** Tests: how many element-owned listeners are registered. */
+export const ownedCount = () => owned.size;
 const emit = () => { for (const fn of listeners) fn(); };
 
 const entry = (runId) => {

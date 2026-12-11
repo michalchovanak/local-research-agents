@@ -3,10 +3,11 @@
 import { AGENTS } from './types.ts';
 import { namedAgents } from './config.ts';
 import type { Ctx, DepthPreset, FinishReason, Note, NoteInput, Provider, Question, ReaderResult, ToolOutcome } from './types.ts';
-import { RunAbort } from './abort.ts';
+import { RunAbort, RunPause } from './abort.ts';
 import { searchOutage } from './outage.ts';
 import { DONE_SCORE, activeLenses, applyAcceptanceGate, coverageOf, ensureLensCoverage, finalizeNext, isUsable, rephraseForUncovered, shapeByFocus, uncoveredLenses } from './lenses.ts';
 import type { Focus } from './lenses.ts';
+import type { ReportFormat } from './format.ts';
 import { GapTracker, giveUpLine } from './gaps.ts';
 import { appendGlossary, appendSources, cleanTerms, stripGlossaryCitations, stripSources } from './report.ts';
 import { assemble, buildDraft, dedupDoc, isGateReason, reviseSections } from './compose.ts';
@@ -20,8 +21,8 @@ import { deriveVerdict } from './verdict.ts';
 import { probeModels, llmUrl } from './llm.ts';
 import { localServer, localServerManaged, notRunningMessage } from './local-server.ts';
 import { PROVIDERS, isCloud, resolveKey } from './providers.ts';
-import { addNote, createRun, getRun, listNotes, readNote, readSectionCache, seedFromRun, setVerdict, writeReport, writeSectionCache } from './store.ts';
-import type { RunHandle } from './store.ts';
+import { addNote, createRun, getRun, listNotes, readNote, readRunState, readSectionCache, reviveRun, seedFromRun, setVerdict, writeReport, writeRunState, writeSectionCache } from './store.ts';
+import type { RunHandle, RunStage, RunState } from './store.ts';
 import { HUMAN_ID, humanName, intakeWaitDefault } from './human.ts';
 import type { HumanView } from './human.ts';
 import { askHumanQuestions, emitCarried, emitContext, humanIntake, injectResearch, lastJudgeMissing, triageInputs } from './humanflow.ts';
@@ -39,6 +40,8 @@ class RunCtx implements Ctx {
   roundNotes: string[] = [];
   /** web searches of the current round: how many ran and how many the search engines blocked (see searchOutage) */
   searches = { total: 0, blocked: 0 };
+  /** set by the round loop: a scout reports each question it has finished, for the checkpoint */
+  onQuestionDone?: (agent: string, q: Question) => void;
   /** aborted when one lane of concurrent work fails, so its siblings stop at their next call (and in-flight requests end) */
   private lanes = new AbortController();
   readonly signal: AbortSignal;
@@ -47,6 +50,10 @@ class RunCtx implements Ctx {
 
   get focus(): Focus | null {
     return this.handle.run.focus ?? null;
+  }
+
+  get format(): ReportFormat | undefined {
+    return this.handle.run.format;
   }
 
   get gaveUp(): string[] {
@@ -61,6 +68,7 @@ class RunCtx implements Ctx {
   }
 
   cancelLanes(e: unknown): void {
+    if (e instanceof RunPause) return; // a pause lets the other lanes finish the call they are in; they stop at their own next checkpoint
     if (!this.lanes.signal.aborted) this.lanes.abort(e instanceof RunAbort ? e : new RunAbort('error', 'Another lane of the run failed'));
   }
 
@@ -68,6 +76,7 @@ class RunCtx implements Ctx {
     const h = this.handle;
     if (this.lanes.signal.aborted && this.lanes.signal.reason instanceof RunAbort) throw this.lanes.signal.reason;
     if (h.stopRequested) throw new RunAbort('stopped', 'Stopped by request');
+    if (h.pauseRequested) throw new RunPause();
     if (Date.now() - h.startMs > h.run.maxMinutes * 60_000) {
       throw new RunAbort('max_time', `Time limit of ${h.run.maxMinutes} minutes reached`);
     }
@@ -171,7 +180,7 @@ class RunCtx implements Ctx {
     return new Promise((resolve) => {
       const end = Date.now() + ms;
       const step = () => {
-        if (this.handle.stopRequested || Date.now() >= end) return resolve();
+        if (this.handle.stopRequested || this.handle.pauseRequested || Date.now() >= end) return resolve();
         setTimeout(step, Math.min(50, Math.max(1, end - Date.now())));
       };
       step();
@@ -189,7 +198,7 @@ export function splitForScouts(questions: Question[]): [string, Question[]][] {
   return out;
 }
 
-async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
+async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishReason> {
   const h = ctx.handle;
   let questions: Question[] = [];
   const continued = !!h.run.continuedFrom;
@@ -200,17 +209,42 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
   const asked: string[] = [];
   /** open threads from the moderator of the previous round, for the next planning */
   let threads: string[] = [];
-  for (let n = 1; n <= h.run.maxRounds; n++) {
+  // The checkpoint (state.json): written at the start of every stage and after every question a scout finishes, so a
+  // paused or interrupted run goes on from the stage it was in. `saved` is what a resumed run starts from.
+  const saved = resumed ? readRunState(h.run.id) : null;
+  let intakeAsked = saved?.intakeAsked ?? false;
+  let doneQs: Record<string, string[]> = {};
+  let toldSummaries: Record<string, string> = {};
+  if (saved) {
+    questions = saved.questions;
+    missing = saved.missing;
+    asked.push(...saved.asked);
+    threads = saved.threads;
+    ctx.gaps.restore(saved.gaps);
+  }
+  const STAGES: RunStage[] = ['plan', 'scout', 'review', 'write'];
+  for (let n = saved ? saved.n : 1; n <= h.run.maxRounds; n++) {
     const round = h.baseRound + n; // a continued run numbers its rounds on from the run it continues
     const roundsLeft = h.run.maxRounds - n;
+    const from: RunStage = saved && n === saved.n ? saved.stage : 'plan'; // the stage a resumed round goes on from
+    const runs = (stage: RunStage) => STAGES.indexOf(stage) >= STAGES.indexOf(from);
     ctx.round = round;
-    ctx.roundNotes = [];
-    ctx.searches = { total: 0, blocked: 0 };
+    // a resumed round keeps the notes it already saved and its search counts
+    ctx.roundNotes = from === 'plan' ? [] : ctx.notes().filter((x) => x.round === round).map((x) => x.noteId);
+    ctx.searches = from === 'plan' ? { total: 0, blocked: 0 } : { ...(saved?.searches ?? { total: 0, blocked: 0 }) };
+    doneQs = from === 'scout' ? { ...(saved?.done ?? {}) } : {};
+    toldSummaries = from === 'scout' ? { ...(saved?.summaries ?? {}) } : {};
+    const save = (stage: RunStage, at = n) => {
+      const s: RunState = { version: 1, n: at, stage, intakeAsked, questions, missing, asked: [...asked], threads, gaps: ctx.gaps.toJSON(), done: doneQs, summaries: toldSummaries, searches: ctx.searches, startedMs: h.startMs };
+      writeRunState(h, s);
+    };
     ctx.checkpoint();
 
+    if (runs('plan')) {
+    save('plan');
     // 0. the human: intake questions (first round of a new run), the requester's comments, a question for later rounds
     ctx.move('editor', 'board');
-    if (n === 1 && !continued) await humanIntake(h, ctx, p);
+    if (n === 1 && !continued && !intakeAsked) await humanIntake(h, ctx, p, () => { intakeAsked = true; save('plan'); });
     await triageInputs(h, ctx, p, { at: 'planning', roundsLeft });
     if (n > 1 || continued) await askHumanQuestions(h, ctx, p, 'round', { missing });
 
@@ -234,8 +268,11 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     ctx.say('editor', `Questions for round ${round}:\n` + questions.map((q, i) => `${i + 1}. [${q.lens}] ${q.text}`).join('\n'));
     h.emit('round.started', undefined, { round, questions: questions.map((q) => q.text), lenses: questions.map((q) => q.lens) });
     for (const q of questions) asked.push(q.text);
+    }
 
-    // 2. internet
+    if (runs('scout')) {
+    save('scout');
+    // 2. internet (a resumed round: only the questions no scout has finished yet)
     const assignments = splitForScouts(questions);
     // the scouts are two lanes (LRA_PARALLEL=1: one after the other, as before); summaries come back in assignment order
     const par = parallelism();
@@ -247,18 +284,30 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
       ctx.say(agent, summary);
       told.add(agent);
     };
+    ctx.onQuestionDone = (who, q) => {
+      (doneQs[who] ??= []).push(q.text);
+      save('scout');
+    };
     const summaries = await mapPool(
       assignments,
       par,
-      async ([agent, qs]): Promise<[string, string]> => {
+      async ([agent, all]): Promise<[string, string]> => {
         ctx.checkpoint();
+        if (toldSummaries[agent] !== undefined) {
+          told.add(agent); // this scout finished and told the team before the pause
+          return [agent, toldSummaries[agent]];
+        }
+        const finished = new Set(doneQs[agent] ?? []);
+        const qs = all.filter((q) => !finished.has(q.text));
         ctx.move(agent, 'internet');
         ctx.status(agent, `Researching ${qs.length} question(s)`);
-        let summary = await p.scout(ctx, agent, qs);
+        let summary = qs.length ? await p.scout(ctx, agent, qs) : 'I had finished my questions before the pause; the notes are in the drawer.';
         // follow-up questions that this scout's own notes raise, researched by the same scout in this round (one level, see followups.ts)
-        const more = await chaseFollowups(ctx, p, agent, qs, asked);
+        const more = await chaseFollowups(ctx, p, agent, all, asked);
         if (more) summary = `${summary} ${more}`.slice(0, 1200);
         if (par > 1) tell(agent, summary); // with two lanes a scout tells the team as soon as it is done, not after the other one
+        toldSummaries[agent] = summary;
+        save('scout');
         return [agent, summary];
       },
       (e) => ctx.cancelLanes(e),
@@ -272,6 +321,10 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
       ctx.say('editor', outage, 'all');
       throw new RunAbort('error', outage);
     }
+    }
+
+    if (runs('review')) {
+    save('review');
     ctx.checkpoint();
     ctx.move('skeptic', 'table');
     // every note without a verdict, not only this round's: a round that was stopped or timed out leaves notes the
@@ -299,7 +352,9 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     // an item the judge keeps asking for, researched in two rounds without a new kept note, is not asked again
     const gone = ctx.gaps.recordRound(ctx.notes().filter((n) => ctx.roundNotes.includes(n.noteId) && n.verdict === 'keep'));
     if (gone.length) ctx.say('editor', giveUpLine(gone));
+    }
 
+    save('write');
     // 4. desk: editor (outline -> sections -> recommendation, then the engine assembles the markdown)
     ctx.checkpoint();
     // the requester's comments are read before the report is written
@@ -415,12 +470,15 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
     h.emit('judge.verdict', 'judge', { round, score: verdict.score, done, missing: done ? [] : verdict.missing, lensesCovered: verdict.lensesCovered });
     if (done) return 'done';
     missing = judged; // the judge's own list (before the engine's gate reasons were added)
-    if (roundsLeft > 0) await askHumanQuestions(h, ctx, p, 'verdict', { missing, score: verdict.score });
+    if (roundsLeft > 0) {
+      save('plan', n + 1); // the round is over: a pause from here on goes on with the next one
+      await askHumanQuestions(h, ctx, p, 'verdict', { missing, score: verdict.score });
+    }
   }
   return 'max_rounds';
 }
 
-async function execute(h: RunHandle): Promise<void> {
+async function execute(h: RunHandle, resumed = false): Promise<void> {
   const run = h.run;
   let provider: Provider | null = null;
   let startupError = '';
@@ -445,7 +503,10 @@ async function execute(h: RunHandle): Promise<void> {
       provider = createLlmProvider(run.model);
     }
   }
-  h.emit('run.started', undefined, {
+  if (resumed) {
+    const st = readRunState(run.id);
+    h.emit('run.resumed', undefined, { round: h.baseRound + (st?.n ?? 1), stage: st?.stage ?? 'plan' });
+  } else h.emit('run.started', undefined, {
     task: run.task,
     maxRounds: run.maxRounds + h.baseRound, // a continued run counts its rounds on, so the total shown must too
     maxMinutes: run.maxMinutes,
@@ -458,8 +519,15 @@ async function execute(h: RunHandle): Promise<void> {
     ...(run.intakeWaitSec ? { intakeWaitSec: run.intakeWaitSec } : {}),
     ...(run.continuedFrom ? { continuedFrom: run.continuedFrom } : {}),
     ...(run.focus ? { focus: run.focus } : {}),
+    ...(run.format ? { format: run.format } : {}),
   });
-  if (run.continuedFrom) emitCarried(h, run.continuedFrom);
+  if (resumed) {
+    if (!provider) {
+      // nothing to work with yet: it stays paused, with the reason, and can be resumed again
+      h.pause('model', startupError || 'no provider');
+      return;
+    }
+  } else if (run.continuedFrom) emitCarried(h, run.continuedFrom);
   else emitContext(h);
   if (!provider) {
     h.finish('error', startupError || 'no provider');
@@ -470,17 +538,22 @@ async function execute(h: RunHandle): Promise<void> {
   const timer = setTimeout(() => h.abort.abort(new RunAbort('max_time', `Time limit of ${run.maxMinutes} minutes reached`)), left);
   timer.unref();
   try {
-    const reason = await loop(new RunCtx(h), provider);
+    const reason = await loop(new RunCtx(h), provider, resumed);
     h.finish(reason, reason === 'max_rounds' ? `Reached ${run.maxRounds} rounds without the judge accepting the report` : undefined);
   } catch (e) {
-    if (e instanceof RunAbort) h.finish(e.reason, e.message);
-    else h.finish('error', e instanceof Error ? e.message : String(e));
+    if (h.run.status !== 'running') return; // already paused by the shutdown, which then cut the request off
+    if (e instanceof RunPause && !h.stopRequested) h.pause(h.pauseReason, h.pauseReason === 'shutdown' ? 'The app was closed while this run was working' : undefined);
+    else if (e instanceof RunAbort) h.finish(e.reason, e.message);
+    else if (!run.mock && !cloud && readRunState(run.id) && !(await probeModels(3000)).reachable) {
+      // the model server went away in the middle of the work: the run keeps its checkpoint and can go on when it is back
+      h.pause('model', `The model server stopped answering (${clip(e instanceof Error ? e.message : String(e), 160)})`);
+    } else h.finish('error', e instanceof Error ? e.message : String(e));
   } finally {
     clearTimeout(timer);
   }
 }
 
-export function startRun(o: { model?: string; provider?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null }): RunHandle {
+export function startRun(o: { model?: string; provider?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null; format?: ReportFormat | null }): RunHandle {
   const mock = o.mock || process.env.LRA_MOCK === '1';
   const h = createRun({
     task: o.task,
@@ -494,6 +567,7 @@ export function startRun(o: { model?: string; provider?: string; task: string; m
     intakeWaitSec: o.intakeWaitSec ?? intakeWaitDefault(o.depth ?? null),
     continuedFrom: o.continuedFrom,
     focus: o.focus ?? null,
+    format: o.format ?? null,
   });
   if (o.continuedFrom) {
     // a continuation starts from the old drawer (notes with verdicts, flags and pins) and numbers its rounds on
@@ -501,6 +575,25 @@ export function startRun(o: { model?: string; provider?: string; task: string; m
     h.baseRound = getRun(o.continuedFrom)?.round ?? 0;
   }
   execute(h).catch((e) => {
+    try {
+      h.finish('error', e instanceof Error ? e.message : String(e));
+    } catch {
+      /* nothing more we can do */
+    }
+  });
+  return h;
+}
+
+/**
+ * Goes on with a paused run from its checkpoint: the same run id, folder, event log and notes. Returns null when the run
+ * is not paused. `model` replaces the run's local model when another one is loaded now.
+ */
+export function resumeRun(id: string, o: { model?: string } = {}): RunHandle | null {
+  const h = reviveRun(id);
+  if (!h) return null;
+  if (o.model && !h.run.mock && !isCloud(h.run.provider)) h.run.model = o.model;
+  if (h.run.continuedFrom) h.baseRound = getRun(h.run.continuedFrom)?.round ?? 0;
+  execute(h, true).catch((e) => {
     try {
       h.finish('error', e instanceof Error ? e.message : String(e));
     } catch {

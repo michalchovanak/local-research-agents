@@ -412,7 +412,7 @@ test('/api/shutdown: GET is 405, foreign Origin is 403, nothing is stopped by ei
   assert.ok(!log.some((l) => l.startsWith('lms unload') || l === 'docker stop lra-searxng'));
 });
 
-test('/api/shutdown stops the active run, undoes our services, then exits', async () => {
+test('/api/shutdown pauses the active run, undoes our services, then exits', async () => {
   srv.resetShutdown();
   svc.resetServices();
   exited = 0;
@@ -430,9 +430,11 @@ test('/api/shutdown stops the active run, undoes our services, then exits', asyn
   assert.equal(r.status, 202);
   for (let i = 0; i < 100 && !exited; i++) await new Promise((x) => setTimeout(x, 50));
   assert.equal(exited, 1);
+  // the run is paused, not thrown away: it can be resumed at the next start
   const fin = (await call('/api/runs/' + id)).json();
-  assert.equal(fin.status, 'finished');
-  assert.equal(fin.reason, 'stopped');
+  assert.equal(fin.status, 'paused');
+  assert.equal(fin.pauseReason, 'shutdown');
+  assert.equal(fin.reason, null);
   assert.deepEqual(log, ['lms unload qwen-x', 'lms server stop', 'docker stop lra-searxng']);
   // a second call does not repeat anything
   await call('/api/shutdown', { method: 'POST' });

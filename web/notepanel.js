@@ -204,7 +204,7 @@ function commentSection(runId, noteId) {
       : 'The editor reads it at the next checkpoint and tells you what it did.';
   }
   draw();
-  const off = human.onHuman(draw);
+  const off = human.onHumanFor(sec, draw);
   if (cur) cur.offs.push(off);
   sec.append(hd, list, box.el, help);
   return sec;
