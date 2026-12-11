@@ -1,0 +1,18 @@
+{
+  "name": "smoke-12",
+  "about": "Twelve short questions with one stable answer, written for this project to check that the accuracy harness works end to end. It is not SimpleQA and too small for a number worth publishing: use it to try the command, and a real question set for a result.",
+  "questions": [
+    { "id": "s01", "question": "In which year was the first Nobel Prize in Physics awarded?", "answer": "1901", "topic": "history" },
+    { "id": "s02", "question": "Who received the first Nobel Prize in Physics?", "answer": "Wilhelm Conrad Röntgen", "topic": "history" },
+    { "id": "s03", "question": "What is the chemical symbol of the element tungsten?", "answer": "W", "topic": "science" },
+    { "id": "s04", "question": "What is the atomic number of gold?", "answer": "79", "topic": "science" },
+    { "id": "s05", "question": "Which river flows through Bratislava?", "answer": "Danube", "topic": "geography" },
+    { "id": "s06", "question": "What is the highest mountain of Slovakia?", "answer": "Gerlachovský štít", "topic": "geography" },
+    { "id": "s07", "question": "In which year did Slovakia adopt the euro?", "answer": "2009", "topic": "economics" },
+    { "id": "s08", "question": "Who wrote the novel \"The Master and Margarita\"?", "answer": "Mikhail Bulgakov", "topic": "literature" },
+    { "id": "s09", "question": "In which city is the headquarters of the European Central Bank?", "answer": "Frankfurt am Main", "topic": "economics" },
+    { "id": "s10", "question": "Which programming language did Guido van Rossum create?", "answer": "Python", "topic": "technology" },
+    { "id": "s11", "question": "In which year was the first version of the Linux kernel released?", "answer": "1991", "topic": "technology" },
+    { "id": "s12", "question": "What is the capital of Australia?", "answer": "Canberra", "topic": "geography" }
+  ]
+}

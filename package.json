@@ -13,6 +13,7 @@
     "build:app": "bash scripts/build-app.sh",
     "test": "node --test",
     "eval": "node scripts/eval.ts",
+    "accuracy": "node scripts/accuracy.ts",
     "searxng": "node scripts/searxng.ts"
   }
 }

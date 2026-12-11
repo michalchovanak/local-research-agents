@@ -10,10 +10,11 @@ discussions. They are in rough order of how much they matter for runs that take 
 
 ### A public accuracy number
 
-The evaluation harness ([docs/EVAL.md](docs/EVAL.md)) measures citations and coverage, not whether the answer is right.
+`npm run accuracy` runs a set of short factual questions with known answers (SimpleQA or your own) through the team and
+grades the answers ([docs/EVAL.md](docs/EVAL.md), "Accuracy on known questions").
 
-Planned: run a known question set such as SimpleQA and publish the result per model, so people can see which local
-models work before downloading one.
+Still to do: run a sample of a few hundred SimpleQA questions for each common local model and publish the table. One
+question takes minutes, so this is days of model time. If you run it on your machine, send the result row.
 
 ## Not verified yet
 

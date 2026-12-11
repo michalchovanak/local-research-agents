@@ -3,7 +3,7 @@
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { getModelState } from '../engine/lms.ts';
+import { getModelState, noModelMessage } from '../engine/lms.ts';
 import { httpText } from '../engine/llm.ts';
 import { getActive } from '../engine/providers.ts';
 import { startRun } from '../engine/run.ts';
@@ -109,7 +109,8 @@ export async function realBackend(allowCloud: boolean): Promise<{ provider: stri
     return { provider: act.provider, model: act.model };
   }
   const ms = await getModelState();
-  if (!ms.selected || (ms.lmsAvailable && !ms.loaded.length)) throw new Error('no model loaded in LM Studio');
+  const why = noModelMessage(ms); // the same check as the app's Start button, for every kind of local server
+  if (why) throw new Error(why === 'no model loaded' ? 'no model loaded in LM Studio' : why);
   return { provider: 'local', model: ms.selected };
 }
 
