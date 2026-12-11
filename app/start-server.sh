@@ -16,6 +16,17 @@ mkdir -p "$HOME/Library/Logs" 2>/dev/null
 log() { printf '%s launcher: %s\n' "$(date '+%Y-%m-%d %H:%M:%S')" "$*" >>"$LOG"; }
 fail() { log "$*"; echo "local-research-agents: $*" >&2; exit 1; }
 
+# A bundle built from an older checkout carries an older copy of this script (after an update of the project it can
+# still use old setting names, and the server then starts without managed mode and cleans nothing up on quit).
+# The project's own copy is the current one: hand over to it.
+SRC="$PROJECT/app/start-server.sh"
+SELF="$HERE/$(basename "$0")"
+if [ -z "${LRA_LAUNCHER_HANDOVER:-}" ] && [ -f "$SRC" ] && [ "$HERE" != "$PROJECT/app" ] && ! cmp -s "$SELF" "$SRC"; then
+  log "the bundled launcher is older than the project's; using $SRC (rebuild the app with: npm run build:app)"
+  export LRA_LAUNCHER_HANDOVER=1 LRA_PROJECT="$PROJECT"
+  exec /bin/bash "$SRC"
+fi
+
 # GUI apps get a minimal PATH. docker lives in /usr/local/bin (OrbStack/Docker), lms in ~/.lmstudio/bin.
 export PATH="$HOME/.lmstudio/bin:/opt/homebrew/bin:/usr/local/bin:$PATH:/usr/bin:/bin:/usr/sbin:/sbin"
 

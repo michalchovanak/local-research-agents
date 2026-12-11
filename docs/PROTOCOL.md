@@ -812,7 +812,8 @@ Start (in the background; the HTTP server is already up and the page shows progr
    `LRA_LLM_URL`, `LRA_LOCAL_SERVER`, `LRA_LMS_BIN`; variables already in the environment win). `LRA_SEARXNG_URL` defaults to
    `http://127.0.0.1:8899` in managed mode.
 2. Search: unless `LRA_SEARCH=ddg`, run `docker inspect -f {{.State.Running}} <container>`. Docker daemon down:
-   `open -ga OrbStack` (else `Docker`) once and wait up to 30 s. Container stopped: `docker start <container>`.
+   `open -ga OrbStack` (else `Docker`) once and wait up to 30 s; if that app was not running before, it is recorded
+   as opened by us (`engineStartedByUs`). Container stopped: `docker start <container>`.
    When it is running and answers HTTP (`/healthz`, up to 30 s) the search provider switches to `searxng`;
    in every other case (no docker, daemon down, container missing, no answer) it stays `ddg`. The container is
    never created and no image is pulled.
@@ -821,10 +822,20 @@ Start (in the background; the HTTP server is already up and the page shows progr
    (`--context-length 32768 --gpu max --parallel 4`), recorded as loaded by us. Without `LRA_MODEL` nothing is loaded.
    Models loaded later through `POST /api/model/load` that were not loaded before also count as ours.
 
-Shutdown (`SIGINT`, `SIGTERM`, or `POST /api/shutdown`; a second signal exits at once): stop the active run
-(`requestStop`, wait up to 20 s for the current step, then mark it `stopped`); `lms unload <key>` for each model
-this session loaded; `lms server stop` only if this session started the server; `docker stop <container>` only if
-this session started it; exit. `POST /api/model/unload` (unload all) clears the "ours" list.
+Shutdown (`SIGINT`, `SIGTERM`, `SIGHUP`, `POST /api/shutdown`, or the process that started the server going away,
+which is checked every 2 s so a crashed or force-quit app leaves nothing behind; a second signal exits at once):
+stop the active run (`requestStop`, wait up to 20 s for the current step, then mark it `stopped`); `lms unload <key>`
+for each model this session loaded; `lms server stop` only if this session started the server; `docker stop <container>`
+only if this session started it; stop the Docker engine app only if this session opened it (`orbctl stop` and a quit
+of the OrbStack app, or `docker desktop stop`), and only when every container still running in it started within
+2 minutes of our opening it (those are the ones the engine restarts by itself; a later one is the person's, and then
+the engine stays); exit. `POST /api/model/unload` (unload all) clears the "ours" list.
+
+The three signals shut down the same way outside managed mode (`npm start`): nothing is started there at start-up, but
+a model loaded through `POST /api/model/load` is still this session's to unload.
+
+The bundled launcher (`start-server.sh` inside the app) hands over to the project's `app/start-server.sh` when the two
+differ, so an app built before an update of the project still starts the server in managed mode.
 
 `POST /api/shutdown` needs POST; a request carrying an `Origin` that is not this server's own origin
 (`http://127.0.0.1:<port>` or `http://localhost:<port>`), or `Sec-Fetch-Site: cross-site|same-site`, gets `403`.
@@ -835,7 +846,7 @@ It answers `202` at once and finishes in the background; poll `GET /api/services
   "model":    { "state": "idle|starting|ready|off|unavailable|stopping", "key": "qwen3.6-35b-a3b", "detail": "", "startedByUs": true },
   "lmStudio": { "state": "...", "detail": "", "startedByUs": true },
   "search":   { "state": "...", "provider": "searxng|ddg", "container": "lra-searxng", "url": "http://127.0.0.1:8899",
-                "detail": "why DuckDuckGo is used, if it is", "startedByUs": true } }
+                "detail": "why DuckDuckGo is used, if it is", "startedByUs": true, "engineStartedByUs": "OrbStack|Docker|null" } }
 ```
 
 `provider` is also what the engine uses for `web_search`; it can change at runtime. Outside managed mode

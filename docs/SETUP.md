@@ -108,8 +108,15 @@ npm run app
 
 Keep the app inside the project folder; it finds the project from its own location.
 
-- The app starts the server, LM Studio's server and the search container, and on quit shuts down
-  only what it started itself.
+- The app starts the server, LM Studio's server, the search container and, when it is not running,
+  Docker (OrbStack or Docker Desktop). On quit it shuts down what it started itself and nothing
+  else: the model it loaded is unloaded, and Docker is stopped unless you started containers of
+  your own in it in the meantime. The same happens when the app crashes or is force quit.
+- A model server you started yourself (Ollama, llama.cpp, Splash) and a model you loaded in LM
+  Studio yourself keep running.
+- With `npm start`, Ctrl+C or closing the Terminal window unloads the model you loaded from the
+  Settings page.
+- After you update the project, rebuild the app with `npm run build:app`.
 - If the server is already running (for example from `npm start`), the app attaches to it and
   leaves it running when you quit.
 - Closing the window does not quit. Use Cmd-Q or the **Quit** button in the sidebar.

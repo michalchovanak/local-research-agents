@@ -706,6 +706,22 @@ export function shutdown(): Promise<void> {
   return shutdownPromise;
 }
 
+/**
+ * A managed server is a child of the app that started it. If that app dies without telling us (a crash, a force quit),
+ * our parent changes: clean up and exit too, so no server, model or container is left behind with nothing to stop it.
+ */
+export function watchParent(ppid: () => number = () => process.ppid, everyMs = 2000): NodeJS.Timeout {
+  const first = ppid();
+  const t = setInterval(() => {
+    if (ppid() === first) return;
+    clearInterval(t);
+    console.log('the app that started this server is gone: shutting down');
+    void shutdown();
+  }, everyMs);
+  t.unref();
+  return t;
+}
+
 export function createServer(): http.Server {
   return http.createServer((req, res) => {
     (async () => {
@@ -748,17 +764,20 @@ if (import.meta.main) {
   const port = Number(process.env.PORT || 4317);
   startServer(port)
     .then((s) => {
+      // In every mode, not only the managed one: a model loaded from the Settings page of `npm start` is ours to unload
+      // on Ctrl+C too. SIGHUP is the Terminal window being closed.
+      for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+        process.on(sig, () => {
+          if (shuttingDown) {
+            console.log(`${sig} again: exiting now`);
+            process.exit(1);
+          }
+          console.log(`${sig}: shutting down`);
+          void shutdown();
+        });
+      }
       if (isManaged()) {
-        for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-          process.on(sig, () => {
-            if (shuttingDown) {
-              console.log(`${sig} again: exiting now`);
-              process.exit(1);
-            }
-            console.log(`${sig}: shutting down`);
-            void shutdown();
-          });
-        }
+        watchParent();
         void startServices();
       }
       const addr = s.address();

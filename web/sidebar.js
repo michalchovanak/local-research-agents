@@ -96,10 +96,10 @@ async function askQuit() {
     title: 'Quit Local Research Agents?',
     body: (running ? 'The research run that is active will be stopped. ' : '') +
       (localServerId() === 'splash'
-        ? 'The app will stop the search container if it started it, and then close. Splash keeps running in Terminal; the app never starts or stops it.'
+        ? 'The app will stop the search container and Docker if it started them, and then close. Splash keeps running in Terminal; the app never starts or stops it.'
         : localServerId() !== 'lmstudio'
-          ? 'The app will stop the search container if it started it, and then close. Your model server keeps running; the app never starts or stops it.'
-          : 'The app will free the memory it started (the model, the LM Studio server and the search container, only the ones it started itself) and then close.'),
+          ? 'The app will stop the search container and Docker if it started them, and then close. Your model server keeps running; the app never starts or stops it.'
+          : 'The app will stop what it started itself (the model, the LM Studio server, the search container and Docker) and then close. Anything you started yourself keeps running.'),
     confirm: 'Quit',
     tone: 'danger',
   });

@@ -28,6 +28,7 @@ let loaded: string[] = [];
 let lmsMissing = false;
 let lmsServerStartFails = false;
 let container: 'running' | 'stopped' | 'missing' | 'no-docker' | 'daemon-down' = 'running';
+let otherContainers: string[] = []; // start times of other containers running in the Docker engine
 
 const llm = http.createServer((_q, r) => {
   if (!llmUp) return r.destroy();
@@ -44,6 +45,10 @@ after(() => {
   lms.setLmsRunner();
   svc.setDockerRunner();
   svc.setSearchProbe();
+  svc.setAppOpener();
+  svc.setAppRunning();
+  svc.setEngineStopper();
+  svc.setEngineSettleMs();
   llm.close();
   rmSync(dir, { recursive: true, force: true });
 });
@@ -55,6 +60,10 @@ beforeEach(() => {
   lmsMissing = false;
   lmsServerStartFails = false;
   container = 'running';
+  otherContainers = [];
+  svc.setEngineSettleMs();
+  svc.setAppRunning(async () => false);
+  svc.setEngineStopper(async (app) => void log.push('engine stop ' + app));
   delete process.env.LRA_MODEL;
   lms.resetModelState();
   svc.resetServices();
@@ -68,7 +77,9 @@ beforeEach(() => {
     if (container === 'no-docker') throw Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' });
     if (container === 'daemon-down') throw Object.assign(new Error('x'), { stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock' });
     if (container === 'missing') throw Object.assign(new Error('x'), { stderr: 'Error: No such object: lra-searxng' });
+    if (args[0] === 'inspect' && args[2] === '{{.State.StartedAt}}') return { stdout: otherContainers.join('\n') + '\n', stderr: '' };
     if (args[0] === 'inspect') return { stdout: container === 'running' ? 'true\n' : 'false\n', stderr: '' };
+    if (args[0] === 'ps') return { stdout: otherContainers.map((_, i) => `abc12${i}\n`).join(''), stderr: '' };
     if (args[0] === 'start') {
       container = 'running';
       return { stdout: '', stderr: '' };
@@ -165,6 +176,84 @@ test('daemon down: tries OrbStack once, waits, then continues with the container
   await svc.startServices();
   assert.equal(svc.servicesSnapshot().search.provider, 'ddg');
   assert.match(svc.servicesSnapshot().search.detail, /Docker is not running/);
+});
+
+/** The Docker engine is down, opening OrbStack brings it up, and our container in it is stopped. */
+const engineComesUp = (): void => {
+  container = 'daemon-down';
+  svc.setAppOpener(async () => {
+    setTimeout(() => (container = 'stopped'), 30);
+    return true;
+  });
+};
+
+test('a Docker engine we opened is stopped on quit, after our container', async () => {
+  engineComesUp();
+  await svc.startServices();
+  assert.equal(svc.servicesSnapshot().search.engineStartedByUs, 'OrbStack');
+  assert.equal(svc.servicesSnapshot().search.startedByUs, true);
+  log.length = 0;
+  await svc.stopServices();
+  assert.deepEqual(log.filter((l) => !l.startsWith('lms ')), ['docker stop lra-searxng', 'docker ps -q', 'engine stop OrbStack']);
+  assert.equal(svc.servicesSnapshot().search.engineStartedByUs, null);
+});
+
+test('a Docker engine that was already open is never stopped', async () => {
+  engineComesUp();
+  svc.setAppRunning(async () => true); // the app was open, only its engine was not answering
+  await svc.startServices();
+  assert.equal(svc.servicesSnapshot().search.engineStartedByUs, null);
+  await svc.stopServices();
+  assert.ok(!log.some((l) => l.startsWith('engine stop') || l === 'docker ps -q'), log.join('\n'));
+});
+
+test('containers the engine restarted by itself when we opened it do not keep it running', async () => {
+  engineComesUp();
+  await svc.startServices();
+  otherContainers = [new Date(Date.now() + 5000).toISOString(), new Date(Date.now() + 9000).toISOString()]; // seconds after the engine came up
+  await svc.stopServices();
+  assert.deepEqual(log.slice(-3), ['docker ps -q', 'docker inspect -f {{.State.StartedAt}} abc120 abc121', 'engine stop OrbStack']);
+});
+
+test('a Docker engine we opened stays when the person started a container in it later', async () => {
+  engineComesUp();
+  await svc.startServices();
+  svc.setEngineSettleMs(0);
+  await new Promise((x) => setTimeout(x, 5));
+  otherContainers = [new Date(Date.now() - 60_000).toISOString(), new Date().toISOString()];
+  await svc.stopServices();
+  assert.ok(log.includes('docker stop lra-searxng'));
+  assert.ok(!log.some((l) => l.startsWith('engine stop')), log.join('\n'));
+  assert.equal(svc.servicesSnapshot().search.engineStartedByUs, 'OrbStack');
+});
+
+test('a Docker engine we opened that never came up is still stopped', async () => {
+  container = 'daemon-down';
+  svc.setAppOpener(async () => true);
+  await svc.startServices();
+  assert.equal(svc.servicesSnapshot().search.provider, 'ddg');
+  await svc.stopServices();
+  assert.equal(log.at(-1), 'engine stop OrbStack');
+  assert.ok(!log.includes('docker stop lra-searxng'));
+});
+
+test('a failing engine stop is soft: the rest of the shutdown is done', async () => {
+  engineComesUp();
+  svc.setEngineStopper(async () => {
+    throw new Error('orbctl not found');
+  });
+  await svc.startServices();
+  await svc.stopServices();
+  assert.equal(svc.servicesSnapshot().phase, 'stopped');
+  assert.equal(container, 'stopped');
+});
+
+test('an unreadable start time counts as the person\'s container: the engine stays', async () => {
+  engineComesUp();
+  await svc.startServices();
+  otherContainers = ['not a date'];
+  await svc.stopServices();
+  assert.ok(!log.some((l) => l.startsWith('engine stop')), log.join('\n'));
 });
 
 test('LRA_SEARCH=ddg never touches Docker', async () => {
@@ -349,6 +438,30 @@ test('/api/shutdown stops the active run, undoes our services, then exits', asyn
   await call('/api/shutdown', { method: 'POST' });
   await new Promise((x) => setTimeout(x, 50));
   assert.equal(exited, 1);
+});
+
+test('the app that started the server disappears: the server cleans up and exits', async () => {
+  srv.resetShutdown();
+  svc.resetServices();
+  exited = 0;
+  container = 'stopped';
+  loaded = [];
+  llmUp = false;
+  process.env.LRA_MODEL = 'qwen-x';
+  await svc.startServices();
+  log.length = 0;
+  let parent = 4242;
+  const t = srv.watchParent(() => parent, 10);
+  try {
+    await new Promise((x) => setTimeout(x, 60));
+    assert.equal(exited, 0); // same parent: nothing happens
+    parent = 1; // the app was force quit; launchd adopted us
+    for (let i = 0; i < 100 && !exited; i++) await new Promise((x) => setTimeout(x, 20));
+    assert.equal(exited, 1);
+    assert.deepEqual(log, ['lms unload qwen-x', 'lms server stop', 'docker stop lra-searxng']);
+  } finally {
+    clearInterval(t);
+  }
 });
 
 test('/api/shutdown without a managed session is refused', async () => {

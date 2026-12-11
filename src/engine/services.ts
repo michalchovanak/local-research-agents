@@ -28,6 +28,10 @@ export type DockerRunner = (args: string[], timeoutMs: number) => Promise<CmdRes
 /** True when the search engine answers at this base URL. */
 export type SearchProbe = (baseUrl: string) => Promise<boolean>;
 
+/** The Docker engine apps the session may open, in the order they are tried. */
+export type EngineApp = 'OrbStack' | 'Docker';
+const ENGINE_APPS: EngineApp[] = ['OrbStack', 'Docker'];
+
 export type ServiceState = 'idle' | 'starting' | 'ready' | 'off' | 'unavailable' | 'stopping';
 export type Provider = 'searxng' | 'ddg';
 
@@ -36,7 +40,8 @@ export interface ServicesSnapshot {
   phase: 'idle' | 'starting' | 'ready' | 'stopping' | 'stopped';
   model: { state: ServiceState; key: string | null; detail: string; startedByUs: boolean };
   lmStudio: { state: ServiceState; detail: string; startedByUs: boolean };
-  search: { state: ServiceState; provider: Provider; container: string; url: string; detail: string; startedByUs: boolean };
+  /** `engineStartedByUs`: the Docker engine app this session opened (it is stopped on quit when nothing else runs in it). */
+  search: { state: ServiceState; provider: Provider; container: string; url: string; detail: string; startedByUs: boolean; engineStartedByUs: EngineApp | null };
 }
 
 export const isManaged = (): boolean => process.env.LRA_MANAGED === '1';
@@ -77,7 +82,7 @@ const defaultProbe: SearchProbe = async (base) => {
   }
 };
 /** Opens a macOS app in the background (`open -ga <name>`); resolves false if there is no such app. Fixed names only. */
-export type AppOpener = (app: 'OrbStack' | 'Docker') => Promise<boolean>;
+export type AppOpener = (app: EngineApp) => Promise<boolean>;
 const defaultOpener: AppOpener = (app) =>
   new Promise((resolve) => {
     if (process.platform !== 'darwin') return resolve(false);
@@ -87,6 +92,51 @@ let opener: AppOpener = defaultOpener;
 export function setAppOpener(o?: AppOpener): void {
   opener = o ?? defaultOpener;
 }
+/** Is this engine app running right now? Asked before opening it, so an engine the person already had open is never taken for ours. */
+export type AppRunning = (app: EngineApp) => Promise<boolean>;
+// The app's own process, not its command-line tools: OrbStack's `docker` lives inside OrbStack.app too, and a docker
+// command that happens to be running must not make the app look open.
+const ENGINE_PROCESS: Record<EngineApp, string> = {
+  OrbStack: '/OrbStack\\.app/Contents/MacOS/OrbStack( |$)',
+  Docker: '/Docker\\.app/Contents/MacOS/',
+};
+const defaultAppRunning: AppRunning = (app) =>
+  new Promise((resolve) => {
+    if (process.platform !== 'darwin') return resolve(false);
+    execFile('pgrep', ['-f', ENGINE_PROCESS[app]], { timeout: 5000 }, (err) => resolve(!err));
+  });
+let appRunning: AppRunning = defaultAppRunning;
+export function setAppRunning(r?: AppRunning): void {
+  appRunning = r ?? defaultAppRunning;
+}
+/**
+ * Stops an engine app this session opened. OrbStack: `orbctl stop` shuts the engine down in order, but its menu bar app
+ * stays, so that is asked to quit as well (a plain SIGTERM, the same as Quit). Docker Desktop: `docker desktop stop`.
+ * Rejects when the engine could not be stopped.
+ */
+export type EngineStopper = (app: EngineApp) => Promise<void>;
+const defaultEngineStopper: EngineStopper = (app) =>
+  new Promise((resolve, reject) => {
+    const [bin, args] = app === 'OrbStack' ? [process.env.LRA_ORBCTL_BIN || 'orbctl', ['stop']] : [process.env.LRA_DOCKER_BIN || 'docker', ['desktop', 'stop']];
+    execFile(bin, args, { timeout: 60_000, maxBuffer: 1024 * 1024 }, (err, _stdout, stderr) => {
+      if (err) return reject(Object.assign(err, { stderr: String(stderr) }));
+      if (app !== 'OrbStack') return resolve();
+      execFile('pkill', ['-TERM', '-x', 'OrbStack'], { timeout: 5000 }, () => resolve()); // nothing to quit is fine
+    });
+  });
+let engineStopper: EngineStopper = defaultEngineStopper;
+export function setEngineStopper(s?: EngineStopper): void {
+  engineStopper = s ?? defaultEngineStopper;
+}
+/**
+ * Containers that start within this time of our opening the engine are the ones it restarts by itself (restart
+ * policies): they run only because we opened it. One started later was started by the person, and then the engine stays.
+ */
+let engineSettleMs = 2 * 60_000;
+export function setEngineSettleMs(ms?: number): void {
+  engineSettleMs = ms ?? 2 * 60_000;
+}
+let engineOpenedAt = 0;
 /** How long to wait for Docker to come up after opening it. */
 let dockerWaitMs = 30_000;
 export function setDockerWaitMs(ms?: number): void {
@@ -113,7 +163,7 @@ const fresh = (): ServicesSnapshot => ({
   phase: 'idle',
   model: { state: 'idle', key: null, detail: '', startedByUs: false },
   lmStudio: { state: 'idle', detail: '', startedByUs: false },
-  search: { state: 'idle', provider: searchProvider(), container: containerName(), url: searxngUrl(), detail: '', startedByUs: false },
+  search: { state: 'idle', provider: searchProvider(), container: containerName(), url: searxngUrl(), detail: '', startedByUs: false, engineStartedByUs: null },
 });
 let st: ServicesSnapshot = fresh();
 let startedPromise: Promise<void> | null = null;
@@ -121,6 +171,7 @@ let stopPromise: Promise<void> | null = null;
 
 export function resetServices(): void {
   st = fresh();
+  engineOpenedAt = 0;
   startedPromise = null;
   stopPromise = null;
   providerOverride = null;
@@ -184,7 +235,17 @@ async function startSearch(): Promise<void> {
   if (s === 'daemon-down') {
     // try once to start the Docker engine app, then wait for it
     st.search.detail = 'starting Docker';
-    const opened = (await opener('OrbStack')) || (await opener('Docker'));
+    let opened = false;
+    for (const app of ENGINE_APPS) {
+      const wasRunning = await appRunning(app);
+      if (!(await opener(app))) continue;
+      opened = true;
+      if (!wasRunning) {
+        st.search.engineStartedByUs = app; // ours to stop on quit, even if it is slow to come up
+        engineOpenedAt = Date.now();
+      }
+      break;
+    }
     if (opened) {
       const end = Date.now() + dockerWaitMs;
       while (s === 'daemon-down' && Date.now() < end) {
@@ -303,8 +364,26 @@ export function startServices(): Promise<void> {
 }
 
 /**
+ * Did the person start something of their own in the engine we opened? Containers the engine brought back by itself
+ * when we opened it do not count (see engineSettleMs). Not answering yet is still ours to stop; anything unclear counts
+ * as in use and the engine is left alone.
+ */
+async function engineInUse(): Promise<boolean> {
+  try {
+    const ids = (await docker(['ps', '-q'], 15_000)).stdout.split(/\s+/).filter((id) => /^[0-9a-f]{6,64}$/.test(id));
+    if (!ids.length) return false;
+    const started = (await docker(['inspect', '-f', '{{.State.StartedAt}}', ...ids], 15_000)).stdout.trim().split('\n');
+    const limit = engineOpenedAt + engineSettleMs;
+    return started.length !== ids.length || started.some((t) => !(Date.parse(t.trim()) <= limit));
+  } catch (e) {
+    return dockerFail(e) !== 'daemon-down';
+  }
+}
+
+/**
  * Undo what this session started, nothing else: unload the models we loaded, stop the LM Studio server only if we
- * started it, stop the container only if we started it. Each step is independent; failures are logged and skipped.
+ * started it, stop the container only if we started it, and stop the Docker engine app only if we opened it and the
+ * person has not started containers of their own in it since. Each step is independent; failures are logged and skipped.
  * The caller has already stopped the active run.
  */
 export function stopServices(): Promise<void> {
@@ -338,6 +417,18 @@ export function stopServices(): Promise<void> {
         st.search.startedByUs = false;
       } catch (e) {
         console.error('docker stop failed:', lmsShortError(e));
+      }
+    }
+    const engine = st.search.engineStartedByUs;
+    if (engine) {
+      if (await engineInUse()) console.log(`${engine} is left running: you started other containers in it`);
+      else {
+        try {
+          await engineStopper(engine);
+          st.search.engineStartedByUs = null;
+        } catch (e) {
+          console.error(`could not stop ${engine}:`, lmsShortError(e));
+        }
       }
     }
     st.phase = 'stopped';
