@@ -27,6 +27,10 @@ quite ask. This one involves you more instead:
 - **During the run** you can mark any note as wrong, important or worth following up.
 - **Afterwards** every sentence points to a note and every note to its source, so you can check
   the team instead of trusting it.
+- **On the finished report** you keep working: highlight passages and write your own comments on
+  a sentence, a section or the whole report. They are saved as you type in a plain Markdown file
+  next to the report, and you can download the report with your comments in it as one Markdown
+  file. So what you send to colleagues is the research together with what you think of it.
 
 If you are away, nothing waits for long: the team writes down the assumption it made and lists it
 in the report.
@@ -109,7 +113,10 @@ signed, so the first launch needs right-click, Open, Open. More in
 - **A work log**: who searched for what, which pages were read, what was kept and why.
 - **The office**: a live pixel-art view of the team at work. Any finished run can be replayed.
 - **Your desk**: the team's questions, your answers and the assumptions it made.
-- **Your own notes**: highlight and comment on a finished report and export it as Markdown.
+- **Your own comments on the report**: highlights and notes on any passage, section or the report
+  as a whole, kept in `notes.md` next to the report. Download just your notes, or the report with
+  your notes in place, as Markdown to share. More in
+  [docs/USING.md](docs/USING.md#your-notes-on-a-report).
 
 ## How it works
 
