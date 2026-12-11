@@ -22,9 +22,9 @@ export const MODERATOR_MIN_TIME_LEFT = 0.1;
 /** open threads handed to the next round's planning at most */
 export const MAX_THREADS = 5;
 
-/** WOA_MODERATOR (env, or woa.config in managed mode): 1 = on (default), 0 / off / false = off. Read on every call. */
+/** LRA_MODERATOR (env, or lra.config in managed mode): 1 = on (default), 0 / off / false = off. Read on every call. */
 export function moderatorEnabled(env: Record<string, string | undefined> = process.env): boolean {
-  const raw = (env.WOA_MODERATOR ?? '').trim().toLowerCase();
+  const raw = (env.LRA_MODERATOR ?? '').trim().toLowerCase();
   return !(raw === '0' || raw === 'off' || raw === 'false' || raw === 'no');
 }
 

@@ -1,4 +1,4 @@
-// Optional `woa.config` in the project folder (managed mode only): plain KEY=VALUE lines, never executed.
+// Optional `lra.config` in the project folder (managed mode only): plain KEY=VALUE lines, never executed.
 
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { AgentDef } from './types.ts';
 
 /** Only these keys are read from the file; anything else is ignored. */
-export const CONFIG_KEYS = ['WOA_PROVIDER', 'WOA_MODEL', 'WOA_SEARCH', 'WOA_SEARXNG_URL', 'WOA_SEARXNG_CONTAINER', 'WOA_LLM_URL', 'WOA_LOCAL_SERVER', 'WOA_LOCAL_MODEL', 'WOA_LMS_BIN', 'WOA_AGENT_NAMES', 'WOA_PARALLEL', 'WOA_FOLLOWUPS', 'WOA_MODERATOR', 'WOA_INTAKE_WAIT', 'WOA_HUMAN_NAME', 'WOA_EXTRA_SOURCES'] as const;
+export const CONFIG_KEYS = ['LRA_PROVIDER', 'LRA_MODEL', 'LRA_SEARCH', 'LRA_SEARXNG_URL', 'LRA_SEARXNG_CONTAINER', 'LRA_LLM_URL', 'LRA_LOCAL_SERVER', 'LRA_LOCAL_MODEL', 'LRA_LMS_BIN', 'LRA_AGENT_NAMES', 'LRA_PARALLEL', 'LRA_FOLLOWUPS', 'LRA_MODERATOR', 'LRA_INTAKE_WAIT', 'LRA_HUMAN_NAME', 'LRA_EXTRA_SOURCES'] as const;
 
 /** Parse KEY=VALUE lines. Supports `#` comment lines, blank lines, an optional `export `, and one pair of "..." or '...'. */
 export function parseConfig(text: string): Record<string, string> {
@@ -30,11 +30,11 @@ export function parseConfig(text: string): Record<string, string> {
 /** Keys whose value the file supplied to the environment (as opposed to a variable set outside the file, which wins and is "locked"). */
 export const fileSupplied = new Set<string>();
 
-/** Where woa.config lives: WOA_CONFIG if set, else the project folder. Tests never get the real file: without WOA_CONFIG they get a throw-away path. */
+/** Where lra.config lives: LRA_CONFIG if set, else the project folder. Tests never get the real file: without LRA_CONFIG they get a throw-away path. */
 export function configPath(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.WOA_CONFIG) return env.WOA_CONFIG;
+  if (env.LRA_CONFIG) return env.LRA_CONFIG;
   if (env.NODE_TEST_CONTEXT) return join(tmpdir(), `woa-test-config-${process.pid}`);
-  return fileURLToPath(new URL('../../woa.config', import.meta.url));
+  return fileURLToPath(new URL('../../lra.config', import.meta.url));
 }
 
 /** Apply the allowed keys of the file to `env`; a variable that is already set (non-empty) wins. Returns the keys applied. */
@@ -107,7 +107,7 @@ export function parseAgentNames(spec: string | undefined): Record<string, string
   return out;
 }
 
-/** The default agents with display names overridden by `spec` (the WOA_AGENT_NAMES form). Ids, roles and colours never change. */
+/** The default agents with display names overridden by `spec` (the LRA_AGENT_NAMES form). Ids, roles and colours never change. */
 export function namedAgents(base: readonly AgentDef[], spec: string | undefined): AgentDef[] {
   const names = parseAgentNames(spec);
   return base.map((a) => ({ ...a, name: Object.hasOwn(names, a.id) ? names[a.id] : a.name }));

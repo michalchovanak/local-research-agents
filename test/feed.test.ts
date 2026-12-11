@@ -254,7 +254,7 @@ test('feed: two scouts at once give two open research steps, each with its own p
   assert.equal(s2.log.rounds[0].steps.filter((x: { kind: string }) => x.kind === 'summary')[0].quote, 'Ada is done.');
 });
 
-test('feed: a log without run.started.parallel (older runs, WOA_PARALLEL=1) keeps the one-at-a-time folding', () => {
+test('feed: a log without run.started.parallel (older runs, LRA_PARALLEL=1) keeps the one-at-a-time folding', () => {
   for (const p of [undefined, 1]) {
     const s = play(lanes(p));
     const steps = s.log.rounds[0].steps.filter((x: { kind: string }) => x.kind === 'research');

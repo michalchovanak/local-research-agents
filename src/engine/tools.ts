@@ -502,7 +502,7 @@ export async function webSearch(query: string, notice?: (msg: string) => void): 
   const kind = searchProvider();
   const signal = AbortSignal.timeout(40000);
   if (kind === 'searxng') {
-    const base = process.env.WOA_SEARXNG_URL || 'http://localhost:8080';
+    const base = process.env.LRA_SEARXNG_URL || 'http://localhost:8080';
     const url = new URL('/search', base);
     url.searchParams.set('q', query);
     url.searchParams.set('format', 'json');

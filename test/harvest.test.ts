@@ -25,30 +25,30 @@ import { SearchRateLimited, parseDdgNext, setBackoffMs, setToolOverrides, webSea
 import type { SearchResult } from '../src/engine/tools.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-harvest-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_PARALLEL = '1'; // these tests script one scout after the other; test/parallel.test.ts covers the concurrent lanes
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-process.env.WOA_MODEL = 'fake-model';
-process.env.WOA_EXTRA_SOURCES = 'none';
-delete process.env.WOA_PAGES_PER_QUESTION;
-delete process.env.WOA_QUERIES_PER_QUESTION;
-delete process.env.WOA_LEAD_FOLLOWUPS;
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_PARALLEL = '1'; // these tests script one scout after the other; test/parallel.test.ts covers the concurrent lanes
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+process.env.LRA_MODEL = 'fake-model';
+process.env.LRA_EXTRA_SOURCES = 'none';
+delete process.env.LRA_PAGES_PER_QUESTION;
+delete process.env.LRA_QUERIES_PER_QUESTION;
+delete process.env.LRA_LEAD_FOLLOWUPS;
 
 const year = new Date().getFullYear();
 
 // ---------- pure helpers ----------
 
-test('constants and env overrides: WOA_PAGES_PER_QUESTION, WOA_QUERIES_PER_QUESTION, WOA_LEAD_FOLLOWUPS', () => {
+test('constants and env overrides: LRA_PAGES_PER_QUESTION, LRA_QUERIES_PER_QUESTION, LRA_LEAD_FOLLOWUPS', () => {
   assert.deepEqual([PAGES_PER_QUESTION, QUERIES_PER_QUESTION, LEAD_FOLLOWUPS, MAX_CANDIDATES], [4, 3, 2, 15]);
   assert.deepEqual(harvestConfig({}), { pages: 4, queries: 3, leads: 2 });
-  assert.deepEqual(harvestConfig({ WOA_PAGES_PER_QUESTION: '7', WOA_QUERIES_PER_QUESTION: '2', WOA_LEAD_FOLLOWUPS: '0' }), { pages: 7, queries: 2, leads: 0 });
-  assert.deepEqual(harvestConfig({ WOA_PAGES_PER_QUESTION: 'many', WOA_QUERIES_PER_QUESTION: '', WOA_LEAD_FOLLOWUPS: '-3' }), { pages: 4, queries: 3, leads: 0 }, 'garbage falls back, negatives are clamped');
-  assert.equal(harvestConfig({ WOA_PAGES_PER_QUESTION: '9999' }).pages, 15, 'clamped to a sane maximum');
-  const prev = process.env.WOA_PAGES_PER_QUESTION;
-  process.env.WOA_PAGES_PER_QUESTION = '6';
+  assert.deepEqual(harvestConfig({ LRA_PAGES_PER_QUESTION: '7', LRA_QUERIES_PER_QUESTION: '2', LRA_LEAD_FOLLOWUPS: '0' }), { pages: 7, queries: 2, leads: 0 });
+  assert.deepEqual(harvestConfig({ LRA_PAGES_PER_QUESTION: 'many', LRA_QUERIES_PER_QUESTION: '', LRA_LEAD_FOLLOWUPS: '-3' }), { pages: 4, queries: 3, leads: 0 }, 'garbage falls back, negatives are clamped');
+  assert.equal(harvestConfig({ LRA_PAGES_PER_QUESTION: '9999' }).pages, 15, 'clamped to a sane maximum');
+  const prev = process.env.LRA_PAGES_PER_QUESTION;
+  process.env.LRA_PAGES_PER_QUESTION = '6';
   assert.equal(harvestConfig().pages, 6, 'the process environment is read on every call');
-  if (prev === undefined) delete process.env.WOA_PAGES_PER_QUESTION;
-  else process.env.WOA_PAGES_PER_QUESTION = prev;
+  if (prev === undefined) delete process.env.LRA_PAGES_PER_QUESTION;
+  else process.env.LRA_PAGES_PER_QUESTION = prev;
 });
 
 test('query prompt carries the lens-specific angle guidance', () => {
@@ -167,7 +167,7 @@ test('parsers: arXiv Atom, OpenAlex JSON and Hacker News JSON', () => {
   assert.deepEqual(parseHn('nope'), []);
 });
 
-test('sources: urls carry only the query, lens routing and WOA_EXTRA_SOURCES', () => {
+test('sources: urls carry only the query, lens routing and LRA_EXTRA_SOURCES', () => {
   const now = new Date(Date.UTC(2026, 11, 8));
   const q = 'agency AI workflow report';
   const ax = new URL(sourceUrl('arxiv', q, now));
@@ -331,7 +331,7 @@ let base = '';
 let server: http.Server;
 before(async () => {
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
   const { startServer } = await import('../src/server.ts');
   server = await startServer(0);
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -390,7 +390,7 @@ async function harvest(s: Script, o: { maxMinutes?: number; env?: Record<string,
 }
 
 test('harvest: every lens gets its own guidance in the query call; the pick is validated and read in the given order', async () => {
-  const { events, notes } = await harvest({ pick: { pick: [3, 3, 99, 1, 0] }, candidates: (q) => Array.from({ length: 8 }, (_, i) => `https://q${q}-c${i + 1}.example/page`) }, { env: { WOA_LEAD_FOLLOWUPS: '0' } });
+  const { events, notes } = await harvest({ pick: { pick: [3, 3, 99, 1, 0] }, candidates: (q) => Array.from({ length: 8 }, (_, i) => `https://q${q}-c${i + 1}.example/page`) }, { env: { LRA_LEAD_FOLLOWUPS: '0' } });
   const queryReqs = requests.filter((r) => r.system.includes('Role: scout') && r.user.includes('web search queries'));
   assert.equal(queryReqs.length, 6, 'one query call per question');
   for (const l of LENSES) {
@@ -413,7 +413,7 @@ test('harvest: every lens gets its own guidance in the query call; the pick is v
 test('harvest: a failed fetch is replaced by the next unused candidate, at most 2 times per question', async () => {
   const { events, notes } = await harvest(
     { fetch: (url) => { if (/-c[234]\./.test(url)) throw new Error('timed out after 25s'); } },
-    { env: { WOA_LEAD_FOLLOWUPS: '0' } },
+    { env: { LRA_LEAD_FOLLOWUPS: '0' } },
   );
   const q1Fetched = fetched.filter((u) => /\/\/q1-/.test(u));
   // pick = candidates 1-4; c2 and c3 fail -> c5 and c6 are taken; c4 fails too but the 2 replacements are used up
@@ -428,7 +428,7 @@ test('harvest: a failed fetch is replaced by the next unused candidate, at most 
 test('harvest: a page the reader cannot turn into a note gives a visible reason, and is not replaced', async () => {
   const { events, notes } = await harvest(
     { reader: (url) => (url.includes('-c2.') ? 'not json' : url.includes('-c3.') ? '{"relevant": false, "title": "", "summary": "login page"}' : JSON.stringify({ relevant: true, title: `${new URL(url).hostname} study: ${url.length * 3} percent saved`, summary: 'The page states that 40 percent of studios use language models and names the survey, the publisher and the year of the survey.' })) },
-    { env: { WOA_LEAD_FOLLOWUPS: '0' } },
+    { env: { LRA_LEAD_FOLLOWUPS: '0' } },
   );
   const reasons = events.filter((e) => e.type === 'tool.result' && e.data.tool === 'save_note' && e.data.ok === false).map((e) => e.data.summary as string);
   assert.equal(reasons.filter((r) => /^no note: reader returned invalid JSON \(q\d-c2\.example\)/.test(r)).length, 6);
@@ -438,7 +438,7 @@ test('harvest: a page the reader cannot turn into a note gives a visible reason,
 });
 
 test('harvest: env overrides change queries, pages and lead follow-ups', async () => {
-  const { events } = await harvest({}, { env: { WOA_PAGES_PER_QUESTION: '2', WOA_QUERIES_PER_QUESTION: '1', WOA_LEAD_FOLLOWUPS: '0' } });
+  const { events } = await harvest({}, { env: { LRA_PAGES_PER_QUESTION: '2', LRA_QUERIES_PER_QUESTION: '1', LRA_LEAD_FOLLOWUPS: '0' } });
   assert.ok(requests.filter((r) => r.user.includes('web search queries')).every((r) => /Write 1 web search queries/.test(r.user)));
   assert.ok(requests.filter((r) => r.user.includes('Candidate pages:')).every((r) => /Pick up to 2 pages/.test(r.user)));
   assert.equal(events.filter((e) => e.type === 'tool.called' && e.data.tool === 'web_search').length, 6, 'one query per question');
@@ -453,7 +453,7 @@ test('harvest: lens-specific extra sources join the candidates; a failing source
         return url.includes('arxiv') ? ARXIV : HN;
       },
     },
-    { env: { WOA_EXTRA_SOURCES: 'arxiv,openalex,hn', WOA_LEAD_FOLLOWUPS: '0', WOA_PAGES_PER_QUESTION: '15' } },
+    { env: { LRA_EXTRA_SOURCES: 'arxiv,openalex,hn', LRA_LEAD_FOLLOWUPS: '0', LRA_PAGES_PER_QUESTION: '15' } },
   );
   assert.equal(run.status, 'finished');
   const extra = events.filter((e) => e.type === 'tool.called' && /^(arXiv|OpenAlex|HN): /.test(e.data.summary)).map((e) => (e.data.summary as string).split(':')[0]);
@@ -477,7 +477,7 @@ test('harvest: a stop request is honoured between pages', async () => {
         await fetch(`${base}/api/runs/${runs[0].id}/stop`, { method: 'POST' });
       },
     },
-    { env: { WOA_LEAD_FOLLOWUPS: '0' } },
+    { env: { LRA_LEAD_FOLLOWUPS: '0' } },
   );
   assert.equal(run.reason, 'stopped');
   assert.equal(fetched.length, 1, 'the harvest ended after the page in flight, not after the 4 picked ones');
@@ -485,7 +485,7 @@ test('harvest: a stop request is honoured between pages', async () => {
 });
 
 test('harvest: the run time limit is honoured between pages', async () => {
-  const { run } = await harvest({ fetch: () => new Promise((r) => setTimeout(r, 800)) }, { maxMinutes: 0.01, env: { WOA_LEAD_FOLLOWUPS: '0' } });
+  const { run } = await harvest({ fetch: () => new Promise((r) => setTimeout(r, 800)) }, { maxMinutes: 0.01, env: { LRA_LEAD_FOLLOWUPS: '0' } });
   assert.equal(run.reason, 'max_time');
   assert.ok(fetched.length >= 1 && fetched.length <= 2, `${fetched.length} fetches`);
 });

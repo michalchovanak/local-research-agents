@@ -95,7 +95,7 @@ export function plainSkip(summary) {
 // ---------- log ----------
 
 export function newLog() {
-  // parallel: WOA_PARALLEL of the run (run.started.parallel; 0 = a log from before it existed, which is strictly sequential)
+  // parallel: LRA_PARALLEL of the run (run.started.parallel; 0 = a log from before it existed, which is strictly sequential)
   // sections: section steps that are being written right now (several at once when the editor writes sections concurrently)
   // human: the person's own steps (human-state.js); questions/inputs index them so a later event can update the step it belongs to;
   // wait is the open "Questions for you" step; intake is true once the run gave the person a moment at the start
@@ -141,7 +141,7 @@ const LANE_KINDS = new Set(['research', 'lead', 'summary']);
 
 function openStep(log, ev, ts, kind, who, round, props) {
   // with one lane agents act one at a time: starting a step ends whatever the others were doing, and this agent's previous step.
-  // With two lanes (WOA_PARALLEL > 1) the other scout's research steps keep running.
+  // With two lanes (LRA_PARALLEL > 1) the other scout's research steps keep running.
   const alongside = log.parallel > 1 && LANE_KINDS.has(kind) ? (o) => LANE_KINDS.has(o.kind) && o.agent !== who : null;
   closeAll(log, null, ts, alongside, !(kind === 'section' && log.parallel >= 1)); // concurrent sections are ended by report.section.done, not by the next one starting
   const r = getRound(log, round, ts);

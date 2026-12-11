@@ -3,12 +3,12 @@
 # Never opens a browser and never shows dialogs: errors go to stderr and the exit code, the app shows them.
 #   exit 75  the port already answers; nothing was started (the app attaches to the running server)
 #   exit 1   could not start (message on stderr)
-# Otherwise it `exec`s node in managed mode (WOA_MANAGED=1), so signals reach node directly and node's
+# Otherwise it `exec`s node in managed mode (LRA_MANAGED=1), so signals reach node directly and node's
 # exit code is this script's exit code. Also usable from a terminal.
 
 HERE="$(cd "$(dirname "$0")" && pwd -P)"
 # bundle layout: <project>/Local Research Agents.app/Contents/Resources/start-server.sh
-PROJECT="${WOA_PROJECT:-$(cd "$HERE/../../.." && pwd -P)}"
+PROJECT="${LRA_PROJECT:-$(cd "$HERE/../../.." && pwd -P)}"
 PORT="${PORT:-4317}"
 LOG="$HOME/Library/Logs/local-research-agents.log"
 mkdir -p "$HOME/Library/Logs" 2>/dev/null
@@ -24,7 +24,7 @@ node_ok() { [ -x "$1" ] && "$1" -e 'process.exit(Number(process.versions.node.sp
 find_node() {
   local c
   # explicit override, then PATH, then the usual places
-  for c in "${WOA_NODE:-}" "$(command -v node 2>/dev/null)" /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.volta/bin/node"; do
+  for c in "${LRA_NODE:-}" "$(command -v node 2>/dev/null)" /opt/homebrew/bin/node /usr/local/bin/node "$HOME/.volta/bin/node"; do
     [ -n "$c" ] && node_ok "$c" && { echo "$c"; return 0; }
   done
   # version managers: newest installed version first
@@ -53,6 +53,6 @@ cd "$PROJECT" || fail "Cannot open the project folder $PROJECT"
 [ -f src/server.ts ] || fail "src/server.ts not found in $PROJECT. Keep the app inside the project folder."
 log "starting: $NODE src/server.ts (project $PROJECT)"
 
-export WOA_MANAGED=1
+export LRA_MANAGED=1
 export PORT
 exec "$NODE" src/server.ts </dev/null >>"$LOG" 2>&1

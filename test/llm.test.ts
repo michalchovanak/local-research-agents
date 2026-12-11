@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-llm-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-process.env.WOA_MODEL = 'fake-model';
-process.env.WOA_EXTRA_SOURCES = 'none';
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+process.env.LRA_MODEL = 'fake-model';
+process.env.LRA_EXTRA_SOURCES = 'none';
 
 interface Msg { role: string; content: string | null; tool_calls?: unknown[] }
 const requests: { system: string; msgs: Msg[]; tools: boolean }[] = [];
@@ -65,7 +65,7 @@ let llmPort = 0;
 before(async () => {
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
   llmPort = (fake.address() as { port: number }).port;
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${llmPort}/v1`;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${llmPort}/v1`;
   const tools = await import('../src/engine/tools.ts');
   tools.setToolOverrides({
     // 12 candidates: the first ones are blocked by the sandbox (fetchPage is real here), so failed fetches and substitutions happen
@@ -158,7 +158,7 @@ test('real provider path with a fake LLM: tolerant JSON, tool cap, fallbacks', a
 
 test('chat() measures time and reads usage; tolerates a missing usage block', async () => {
   const { chat } = await import('../src/engine/llm.ts');
-  const prev = process.env.WOA_LLM_URL;
+  const prev = process.env.LRA_LLM_URL;
   const srv = http.createServer((req, res) => {
     req.resume();
     req.on('end', () => {
@@ -172,7 +172,7 @@ test('chat() measures time and reads usage; tolerates a missing usage block', as
   await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
   const port = (srv.address() as { port: number }).port;
   try {
-    process.env.WOA_LLM_URL = `http://127.0.0.1:${port}/with`;
+    process.env.LRA_LLM_URL = `http://127.0.0.1:${port}/with`;
     const seen: unknown[] = [];
     const a = await chat({ model: 'm', messages: [{ role: 'user', content: 'x' }], onUsage: (u) => seen.push(u) });
     assert.equal(a.usage.promptTokens, 12);
@@ -180,12 +180,12 @@ test('chat() measures time and reads usage; tolerates a missing usage block', as
     assert.equal(a.usage.model, 'm');
     assert.ok(a.usage.ms >= 25);
     assert.equal(seen.length, 1);
-    process.env.WOA_LLM_URL = `http://127.0.0.1:${port}/bare`;
+    process.env.LRA_LLM_URL = `http://127.0.0.1:${port}/bare`;
     const b = await chat({ model: 'm', messages: [{ role: 'user', content: 'x' }] });
     assert.equal(b.usage.completionTokens, undefined);
     assert.equal(b.usage.promptTokens, undefined);
   } finally {
-    process.env.WOA_LLM_URL = prev;
+    process.env.LRA_LLM_URL = prev;
     srv.close();
   }
 });

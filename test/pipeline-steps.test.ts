@@ -9,14 +9,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-steps-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_MOCK_SPEED = '0';
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-process.env.WOA_MODEL = 'fake-model';
-process.env.WOA_EXTRA_SOURCES = 'none';
-process.env.WOA_PAGES_PER_QUESTION = '3';
-process.env.WOA_QUERIES_PER_QUESTION = '1';
-process.env.WOA_LEAD_FOLLOWUPS = '0';
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_MOCK_SPEED = '0';
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+process.env.LRA_MODEL = 'fake-model';
+process.env.LRA_EXTRA_SOURCES = 'none';
+process.env.LRA_PAGES_PER_QUESTION = '3';
+process.env.LRA_QUERIES_PER_QUESTION = '1';
+process.env.LRA_LEAD_FOLLOWUPS = '0';
 
 const { LENS_IDS } = await import('../src/engine/lenses.ts');
 const { setToolOverrides } = await import('../src/engine/tools.ts');
@@ -38,24 +38,24 @@ const note = (i: number, over: Partial<Note> = {}): Note => ({
 
 // ---------- settings ----------
 
-test('WOA_FOLLOWUPS: 0 to 2, default 2, garbage falls back; WOA_MODERATOR: on unless 0/off/false/no; both are woa.config keys', () => {
+test('LRA_FOLLOWUPS: 0 to 2, default 2, garbage falls back; LRA_MODERATOR: on unless 0/off/false/no; both are lra.config keys', () => {
   assert.equal(fu.followupLimit({}), 2);
-  assert.equal(fu.followupLimit({ WOA_FOLLOWUPS: '' }), 2);
-  assert.equal(fu.followupLimit({ WOA_FOLLOWUPS: '0' }), 0);
-  assert.equal(fu.followupLimit({ WOA_FOLLOWUPS: '1' }), 1);
-  assert.equal(fu.followupLimit({ WOA_FOLLOWUPS: '7' }), 2);
-  assert.equal(fu.followupLimit({ WOA_FOLLOWUPS: '-3' }), 0);
-  assert.equal(fu.followupLimit({ WOA_FOLLOWUPS: 'lots' }), 2);
+  assert.equal(fu.followupLimit({ LRA_FOLLOWUPS: '' }), 2);
+  assert.equal(fu.followupLimit({ LRA_FOLLOWUPS: '0' }), 0);
+  assert.equal(fu.followupLimit({ LRA_FOLLOWUPS: '1' }), 1);
+  assert.equal(fu.followupLimit({ LRA_FOLLOWUPS: '7' }), 2);
+  assert.equal(fu.followupLimit({ LRA_FOLLOWUPS: '-3' }), 0);
+  assert.equal(fu.followupLimit({ LRA_FOLLOWUPS: 'lots' }), 2);
   assert.equal(mod.moderatorEnabled({}), true);
-  assert.equal(mod.moderatorEnabled({ WOA_MODERATOR: '1' }), true);
-  for (const off of ['0', 'off', 'False', ' no ']) assert.equal(mod.moderatorEnabled({ WOA_MODERATOR: off }), false, off);
-  assert.ok((CONFIG_KEYS as readonly string[]).includes('WOA_FOLLOWUPS') && (CONFIG_KEYS as readonly string[]).includes('WOA_MODERATOR'));
+  assert.equal(mod.moderatorEnabled({ LRA_MODERATOR: '1' }), true);
+  for (const off of ['0', 'off', 'False', ' no ']) assert.equal(mod.moderatorEnabled({ LRA_MODERATOR: off }), false, off);
+  assert.ok((CONFIG_KEYS as readonly string[]).includes('LRA_FOLLOWUPS') && (CONFIG_KEYS as readonly string[]).includes('LRA_MODERATOR'));
   const env: NodeJS.ProcessEnv = {};
   const f = join(dir, 'test.config');
   // loaded from a file like the other settings; a variable that is already set wins
-  import('node:fs').then(({ writeFileSync }) => writeFileSync(f, 'WOA_FOLLOWUPS=1\nWOA_MODERATOR=0\n'));
+  import('node:fs').then(({ writeFileSync }) => writeFileSync(f, 'LRA_FOLLOWUPS=1\nLRA_MODERATOR=0\n'));
   return sleep(20).then(() => {
-    assert.deepEqual(loadConfigFile(f, env).sort(), ['WOA_FOLLOWUPS', 'WOA_MODERATOR']);
+    assert.deepEqual(loadConfigFile(f, env).sort(), ['LRA_FOLLOWUPS', 'LRA_MODERATOR']);
     assert.equal(fu.followupLimit(env), 1);
     assert.equal(mod.moderatorEnabled(env), false);
   });
@@ -415,7 +415,7 @@ const fake = http.createServer((req, res) => {
 
 before(async () => {
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
   server = await startServer(0);
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
@@ -443,7 +443,7 @@ async function runFake(o: { parallel?: string; rounds?: number; env?: Record<str
   install();
   cfg = o.c ?? {};
   const saved: Record<string, string | undefined> = {};
-  for (const [k, v] of Object.entries({ WOA_PARALLEL: o.parallel ?? '2', ...(o.env ?? {}) })) {
+  for (const [k, v] of Object.entries({ LRA_PARALLEL: o.parallel ?? '2', ...(o.env ?? {}) })) {
     saved[k] = process.env[k];
     process.env[k] = v;
   }
@@ -478,7 +478,7 @@ const NOTE_FOLLOW = (ids: string[]) =>
   [ids[0], ids[1] ?? ids[0], ids[2] ?? ids[0]].map((id) => ({ fromNote: id, question: `Which analyst measured ${WORDS[wordNo++ % WORDS.length]} for studios after ${id}?` }));
 
 for (const parallel of ['2', '1']) {
-  test(`follow-ups (WOA_PARALLEL=${parallel}): at most 2 per scout, validated, traced to the note that raised them, lens inherited, one level deep`, async () => {
+  test(`follow-ups (LRA_PARALLEL=${parallel}): at most 2 per scout, validated, traced to the note that raised them, lens inherited, one level deep`, async () => {
     const o = await runFake({
       parallel,
       c: {
@@ -536,12 +536,12 @@ test('follow-ups: a question that repeats one already asked is rejected by the e
   assert.equal(asked.filter((e) => e.agent === 'scout-a').length + asked.filter((e) => e.agent === 'scout-b').length, asked.length);
 });
 
-test('follow-ups: WOA_FOLLOWUPS=0 turns the step off completely (no proposal call, no events, no traced notes)', async () => {
-  const o = await runFake({ env: { WOA_FOLLOWUPS: '0' }, c: { follow: NOTE_FOLLOW } });
+test('follow-ups: LRA_FOLLOWUPS=0 turns the step off completely (no proposal call, no events, no traced notes)', async () => {
+  const o = await runFake({ env: { LRA_FOLLOWUPS: '0' }, c: { follow: NOTE_FOLLOW } });
   assert.equal(count('Follow-up questions'), 0);
   assert.equal(ofType(o.events, 'followup.asked').length, 0);
   assert.ok(o.notes.every((n) => !n.followupOf));
-  const one = await runFake({ env: { WOA_FOLLOWUPS: '1' }, c: { follow: NOTE_FOLLOW } });
+  const one = await runFake({ env: { LRA_FOLLOWUPS: '1' }, c: { follow: NOTE_FOLLOW } });
   assert.equal(ofType(one.events, 'followup.asked').length, 2, 'one per scout');
 });
 
@@ -638,8 +638,8 @@ test('moderator: a failing or unusable call never fails the round; the draft goe
   }
 });
 
-test('moderator: WOA_MODERATOR=0 skips the step; nothing uncited skips it too (no call, no event)', async () => {
-  const off = await runFake({ env: { WOA_MODERATOR: '0' }, c: { section: ONLY_FIRST, drawer: () => ({ picks: [], later: [] }) } });
+test('moderator: LRA_MODERATOR=0 skips the step; nothing uncited skips it too (no call, no event)', async () => {
+  const off = await runFake({ env: { LRA_MODERATOR: '0' }, c: { section: ONLY_FIRST, drawer: () => ({ picks: [], later: [] }) } });
   assert.equal(count('What did we leave in the drawer'), 0);
   assert.equal(ofType(off.events, 'notes.unused').length, 0);
   const all = await runFake({ c: { section: (own) => own.map((id) => `Claim [${id}] is stated.`).join(' '), drawer: () => ({ picks: [], later: [] }) } });
@@ -679,7 +679,7 @@ test('dedup in the loop: a planted repeated sentence is removed from the later s
 });
 
 test('dedup in the loop: two rounds do not rewrite sections endlessly (unchanged sections come from the cache and are shortened again the same way)', async () => {
-  const o = await runFake({ rounds: 2, env: { WOA_FOLLOWUPS: '0', WOA_MODERATOR: '0' }, c: { section: (own) => `${SHARED} [n001]. Own claim [${own[0]}] is stated for this section only.` } });
+  const o = await runFake({ rounds: 2, env: { LRA_FOLLOWUPS: '0', LRA_MODERATOR: '0' }, c: { section: (own) => `${SHARED} [n001]. Own claim [${own[0]}] is stated for this section only.` } });
   assert.equal(o.run.reason, 'max_rounds');
   assert.equal(o.report.split(SHARED).length - 1, 1);
   assert.ok(ofType(o.events, 'report.deduped').length >= 2, 'once per round');
@@ -692,7 +692,7 @@ test('dedup in the loop: two rounds do not rewrite sections endlessly (unchanged
 
 async function mockRun(env: Record<string, string> = {}, rounds = 2, parallel = '2') {
   const saved: Record<string, string | undefined> = {};
-  for (const [k, v] of Object.entries({ WOA_PARALLEL: parallel, ...env })) {
+  for (const [k, v] of Object.entries({ LRA_PARALLEL: parallel, ...env })) {
     saved[k] = process.env[k];
     process.env[k] = v;
   }
@@ -705,7 +705,7 @@ async function mockRun(env: Record<string, string> = {}, rounds = 2, parallel = 
 }
 
 for (const parallel of ['2', '1']) {
-  test(`mock provider (WOA_PARALLEL=${parallel}): follow-ups, the moderator and the repeated-sentence pass are visible and deterministic`, async () => {
+  test(`mock provider (LRA_PARALLEL=${parallel}): follow-ups, the moderator and the repeated-sentence pass are visible and deterministic`, async () => {
     const a = await mockRun({}, 2, parallel);
     const b = await mockRun({}, 2, parallel);
     const shape = (o: Awaited<ReturnType<typeof collect>>) => o.events.filter((e) => ['followup.asked', 'notes.unused', 'report.deduped'].includes(e.type)).map((e) => [e.type, e.agent, JSON.stringify(e.data)]);
@@ -730,7 +730,7 @@ for (const parallel of ['2', '1']) {
 }
 
 test('mock provider: both settings switch their step off', async () => {
-  const off = await mockRun({ WOA_FOLLOWUPS: '0', WOA_MODERATOR: '0' }, 1);
+  const off = await mockRun({ LRA_FOLLOWUPS: '0', LRA_MODERATOR: '0' }, 1);
   assert.equal(ofType(off.events, 'followup.asked').length, 0);
   assert.equal(ofType(off.events, 'notes.unused').length, 0);
   assert.ok(off.notes.every((n) => !n.followupOf));

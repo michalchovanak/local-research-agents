@@ -12,14 +12,14 @@ import { fileURLToPath } from 'node:url';
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-prov-'));
 const cfgDir = join(dir, 'cfg');
 const runsDir = join(dir, 'runs');
-process.env.WOA_RUNS_DIR = runsDir;
-process.env.WOA_KEYS_FILE = join(cfgDir, 'keys.json');
-process.env.WOA_KEYSTORE = 'file';
-process.env.WOA_RETRY_BASE_MS = '5';
-process.env.WOA_MOCK_SPEED = '0.001';
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-process.env.WOA_EXTRA_SOURCES = 'none';
-for (const v of ['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'ANTHROPIC_API_KEY', 'WOA_PROVIDER', 'WOA_MODEL', 'WOA_MOCK', 'WOA_MANAGED']) delete process.env[v];
+process.env.LRA_RUNS_DIR = runsDir;
+process.env.LRA_KEYS_FILE = join(cfgDir, 'keys.json');
+process.env.LRA_KEYSTORE = 'file';
+process.env.LRA_RETRY_BASE_MS = '5';
+process.env.LRA_MOCK_SPEED = '0.001';
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+process.env.LRA_EXTRA_SOURCES = 'none';
+for (const v of ['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'ANTHROPIC_API_KEY', 'LRA_PROVIDER', 'LRA_MODEL', 'LRA_MOCK', 'LRA_MANAGED']) delete process.env[v];
 
 const KEY_O = 'sk-FAKEKEY-openai-0123456789abcdef';
 const KEY_G = 'AIzaFAKEKEYgemini0123456789abcdef';
@@ -141,9 +141,9 @@ const apiTexts: string[] = []; // every API response body, for the leak check
 before(async () => {
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
   const port = (fake.address() as { port: number }).port;
-  process.env.WOA_OPENAI_URL = `http://127.0.0.1:${port}/openai/v1`;
-  process.env.WOA_GEMINI_URL = `http://127.0.0.1:${port}/gemini`;
-  process.env.WOA_ANTHROPIC_URL = `http://127.0.0.1:${port}/anthropic/v1`;
+  process.env.LRA_OPENAI_URL = `http://127.0.0.1:${port}/openai/v1`;
+  process.env.LRA_GEMINI_URL = `http://127.0.0.1:${port}/gemini`;
+  process.env.LRA_ANTHROPIC_URL = `http://127.0.0.1:${port}/anthropic/v1`;
   const tools = await import('../src/engine/tools.ts');
   tools.setToolOverrides({
     webSearch: async () => Array.from({ length: 6 }, (_, i) => ({ title: `Result ${i + 1}`, url: `https://host${i}.example/page`, snippet: 's' })),
@@ -322,7 +322,7 @@ test('429 with retry-after is waited out; 5xx is retried; giving up shows no key
   assert.equal(r.usage.completionTokens, 50);
   // always failing: stops after the retries, message has the status but not the key
   seen.length = 0;
-  process.env.WOA_RETRY_MAX = '2';
+  process.env.LRA_RETRY_MAX = '2';
   onChat = () => ({ status: 500, json: { error: { message: `upstream failure, request carried ${KEY_O}` } } });
   await assert.rejects(llm.chat({ provider: 'openai', model: 'gpt-fake-1', messages: [{ role: 'user', content: 'x' }] }), (e: Error) => {
     assert.match(e.message, /HTTP 500/);
@@ -330,7 +330,7 @@ test('429 with retry-after is waited out; 5xx is retried; giving up shows no key
     return true;
   });
   assert.equal(chatSeen('openai').length, 3);
-  delete process.env.WOA_RETRY_MAX;
+  delete process.env.LRA_RETRY_MAX;
 });
 
 test('aborting stops a request in flight and a wait between retries, with the signal reason', async () => {
@@ -363,9 +363,9 @@ test('the key file is private and lives outside the project', async () => {
   assert.ok(relative(PROJECT, file).startsWith('..'), 'not inside the project');
   assert.equal(JSON.parse(readFileSync(file, 'utf8')).openai, KEY_O);
   // the default location, with a throw-away HOME: ~/.config/local-research-agents/keys.json
-  const savedFile = process.env.WOA_KEYS_FILE;
+  const savedFile = process.env.LRA_KEYS_FILE;
   const savedHome = process.env.HOME;
-  delete process.env.WOA_KEYS_FILE;
+  delete process.env.LRA_KEYS_FILE;
   process.env.HOME = join(dir, 'home');
   try {
     assert.equal(keystore.keysFile(), join(dir, 'home', '.config', 'local-research-agents', 'keys.json'));
@@ -374,7 +374,7 @@ test('the key file is private and lives outside the project', async () => {
     assert.equal(statSync(keystore.keysFile()).mode & 0o777, 0o600);
     assert.equal(statSync(join(dir, 'home', '.config', 'local-research-agents')).mode & 0o777, 0o700);
   } finally {
-    process.env.WOA_KEYS_FILE = savedFile;
+    process.env.LRA_KEYS_FILE = savedFile;
     process.env.HOME = savedHome;
   }
   await del('/api/providers/openai/key');
@@ -418,10 +418,10 @@ test('saving a key checks it with the provider first; an invalid key is not stor
   assert.equal(list.providers.find((p: any) => p.id === 'openai').configured, true);
   assert.equal(list.providers.find((p: any) => p.id === 'gemini').configured, false);
   // a network failure while checking: reported, nothing stored
-  const savedUrl = process.env.WOA_GEMINI_URL;
-  process.env.WOA_GEMINI_URL = 'http://127.0.0.1:1/x';
+  const savedUrl = process.env.LRA_GEMINI_URL;
+  process.env.LRA_GEMINI_URL = 'http://127.0.0.1:1/x';
   const down = await put('/api/providers/gemini/key', { key: KEY_G });
-  process.env.WOA_GEMINI_URL = savedUrl;
+  process.env.LRA_GEMINI_URL = savedUrl;
   assert.equal(down.status, 502);
   assert.equal((await api('/api/providers')).json().providers.find((p: any) => p.id === 'gemini').configured, false);
 });
@@ -462,19 +462,19 @@ test('the active provider and model persist in a small settings file next to the
   assert.equal((await api('/api/config')).json().provider, 'local');
 });
 
-test('WOA_PROVIDER and WOA_MODEL apply until the user chooses', () => {
+test('LRA_PROVIDER and LRA_MODEL apply until the user chooses', () => {
   prov.resetSettings();
   const keep = readFileSync(join(cfgDir, 'settings.json'), 'utf8');
   // an explicit choice (even "local") is kept over the environment
-  process.env.WOA_PROVIDER = 'anthropic';
-  process.env.WOA_MODEL = 'claude-fake-1';
+  process.env.LRA_PROVIDER = 'anthropic';
+  process.env.LRA_MODEL = 'claude-fake-1';
   assert.deepEqual(prov.getActive(), { provider: 'local', model: null });
   const f = join(cfgDir, 'settings.json');
   rmSync(f);
   prov.resetSettings();
   assert.deepEqual(prov.getActive(), { provider: 'anthropic', model: 'claude-fake-1' });
-  delete process.env.WOA_PROVIDER;
-  delete process.env.WOA_MODEL;
+  delete process.env.LRA_PROVIDER;
+  delete process.env.LRA_MODEL;
   prov.resetSettings();
   assert.deepEqual(prov.getActive(), { provider: 'local', model: null });
   void keep;
@@ -639,9 +639,9 @@ test('managed start does not load a local model while a cloud provider is active
     return { stdout: '[]', stderr: '' };
   });
   svc.setServicesPollMs(1);
-  process.env.WOA_MANAGED = '1';
-  process.env.WOA_SEARCH = 'ddg';
-  process.env.WOA_MODEL = 'some-local-model';
+  process.env.LRA_MANAGED = '1';
+  process.env.LRA_SEARCH = 'ddg';
+  process.env.LRA_MODEL = 'some-local-model';
   try {
     prov.setActive('openai', 'gpt-fake-1');
     svc.resetServices();
@@ -653,9 +653,9 @@ test('managed start does not load a local model while a cloud provider is active
     await svc.startServices();
     assert.ok(calls.length > 0, 'with the local provider the same start does use lms');
   } finally {
-    delete process.env.WOA_MANAGED;
-    delete process.env.WOA_SEARCH;
-    delete process.env.WOA_MODEL;
+    delete process.env.LRA_MANAGED;
+    delete process.env.LRA_SEARCH;
+    delete process.env.LRA_MODEL;
     svc.resetServices();
     lms.setLmsRunner();
   }

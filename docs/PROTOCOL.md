@@ -44,37 +44,37 @@ runs/<runId>/notes.md       the same as a readable Markdown file, regenerated on
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `4317` | HTTP port |
-| `WOA_LOCAL_SERVER` | `lmstudio` | which local model server the `local` provider talks to: `lmstudio`, `ollama`, `llamacpp`, `splash` or `custom` (see "Local model server: LM Studio or Splash" and "Connected servers"). Also an allowed `woa.config` key and a Settings page setting |
-| `SPLASH_PORT` | `8000` | port of Splash on `127.0.0.1`, read only when `WOA_LOCAL_SERVER=splash` (Splash's own variable; the app never sets it) |
-| `WOA_LLM_URL` | per server: `http://localhost:1234/v1` (LM Studio), `http://localhost:11434/v1` (Ollama), `http://localhost:8080/v1` (llama.cpp), `http://localhost:${SPLASH_PORT or 8000}/v1` (Splash, and `custom` until an address is set) | OpenAI-compatible base URL of the local server; when set it wins over every default. Also an allowed `woa.config` key and a Settings page setting |
-| `WOA_LOCAL_MODEL` | unset | the model used on a connected server that lists several (see "Connected servers"). Also an allowed `woa.config` key and a Settings page setting |
-| `WOA_MODEL` | unset | model id used when no model was loaded through the API (see `selected` under "Local model control"); never auto-detected from `/models` |
-| `WOA_LMS_BIN` | `~/.lmstudio/bin/lms`, else `lms` on PATH | path of the LM Studio CLI |
-| `WOA_SEARCH` | `ddg` | `ddg` (DuckDuckGo HTML) or `searxng` |
-| `WOA_SEARXNG_URL` | `http://localhost:8080` | used when `WOA_SEARCH=searxng` |
-| `WOA_MANAGED` | unset | `1` turns on managed mode (see "Managed mode"); off by default |
-| `WOA_SEARXNG_CONTAINER` | `woa-searxng` | name of the existing Docker container managed mode starts and stops |
-| `WOA_DOCKER_BIN` | `docker` | docker binary used by managed mode |
-| `WOA_CONFIG` | `<project>/woa.config` | optional env-style file: read at start-up in managed mode and written by the Settings page (see "Settings"). Setting it also makes a non-managed server re-read the file at the start of each run |
-| `WOA_MOCK` | unset | `1` forces the mock provider for every run |
-| `WOA_PAGES_PER_QUESTION` | `4` | pages a scout fetches and reads per question (`PAGES_PER_QUESTION`, 1 to 15) |
-| `WOA_QUERIES_PER_QUESTION` | `3` | search queries per question (`QUERIES_PER_QUESTION`, 1 to 6) |
-| `WOA_LEAD_FOLLOWUPS` | `2` | lead follow-ups per scout and round (`LEAD_FOLLOWUPS`, 0 to 6) |
-| `WOA_FOLLOWUPS` | `2` | follow-up questions per scout and round, 0 to 2; `0` turns the step off (see "Follow-up questions"). Also an allowed `woa.config` key |
-| `WOA_MODERATOR` | `1` | `0` (or `off`, `false`, `no`) turns off the moderator for unused notes (see "Moderator"). Also an allowed `woa.config` key |
-| `WOA_PARALLEL` | `2` | concurrent LLM lanes, 1 to 4 (see "Concurrency"); `1` = fully sequential, exactly as before. Also an allowed `woa.config` key |
-| `WOA_HUMAN_NAME` | `You` | display name of the human participant (`run.started.data.human.name`). Also an allowed `woa.config` key |
-| `WOA_INTAKE_WAIT` | `120` (`0` for `overnight`) | seconds the engine waits for the answers to the intake questions (0..600); `POST /api/runs` `intakeWaitSec` wins. Also an allowed `woa.config` key |
-| `WOA_MOCK_ASK` | unset | `1` makes the mock provider ask the requester questions (see "Human in the loop"); without it the mock asks nothing |
-| `WOA_PROVIDER` | `local` | `local`, `openai`, `gemini` or `anthropic`; used until the page saves a choice. Also an allowed `woa.config` key (with `WOA_MODEL`) |
-| `WOA_OPENAI_URL` | `https://api.openai.com/v1` | OpenAI base URL |
-| `WOA_GEMINI_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` | Gemini OpenAI-compatible base URL |
-| `WOA_ANTHROPIC_URL` | `https://api.anthropic.com/v1` | Anthropic Messages API base URL |
+| `LRA_LOCAL_SERVER` | `lmstudio` | which local model server the `local` provider talks to: `lmstudio`, `ollama`, `llamacpp`, `splash` or `custom` (see "Local model server: LM Studio or Splash" and "Connected servers"). Also an allowed `lra.config` key and a Settings page setting |
+| `SPLASH_PORT` | `8000` | port of Splash on `127.0.0.1`, read only when `LRA_LOCAL_SERVER=splash` (Splash's own variable; the app never sets it) |
+| `LRA_LLM_URL` | per server: `http://localhost:1234/v1` (LM Studio), `http://localhost:11434/v1` (Ollama), `http://localhost:8080/v1` (llama.cpp), `http://localhost:${SPLASH_PORT or 8000}/v1` (Splash, and `custom` until an address is set) | OpenAI-compatible base URL of the local server; when set it wins over every default. Also an allowed `lra.config` key and a Settings page setting |
+| `LRA_LOCAL_MODEL` | unset | the model used on a connected server that lists several (see "Connected servers"). Also an allowed `lra.config` key and a Settings page setting |
+| `LRA_MODEL` | unset | model id used when no model was loaded through the API (see `selected` under "Local model control"); never auto-detected from `/models` |
+| `LRA_LMS_BIN` | `~/.lmstudio/bin/lms`, else `lms` on PATH | path of the LM Studio CLI |
+| `LRA_SEARCH` | `ddg` | `ddg` (DuckDuckGo HTML) or `searxng` |
+| `LRA_SEARXNG_URL` | `http://localhost:8080` | used when `LRA_SEARCH=searxng` |
+| `LRA_MANAGED` | unset | `1` turns on managed mode (see "Managed mode"); off by default |
+| `LRA_SEARXNG_CONTAINER` | `lra-searxng` | name of the existing Docker container managed mode starts and stops |
+| `LRA_DOCKER_BIN` | `docker` | docker binary used by managed mode |
+| `LRA_CONFIG` | `<project>/lra.config` | optional env-style file: read at start-up in managed mode and written by the Settings page (see "Settings"). Setting it also makes a non-managed server re-read the file at the start of each run |
+| `LRA_MOCK` | unset | `1` forces the mock provider for every run |
+| `LRA_PAGES_PER_QUESTION` | `4` | pages a scout fetches and reads per question (`PAGES_PER_QUESTION`, 1 to 15) |
+| `LRA_QUERIES_PER_QUESTION` | `3` | search queries per question (`QUERIES_PER_QUESTION`, 1 to 6) |
+| `LRA_LEAD_FOLLOWUPS` | `2` | lead follow-ups per scout and round (`LEAD_FOLLOWUPS`, 0 to 6) |
+| `LRA_FOLLOWUPS` | `2` | follow-up questions per scout and round, 0 to 2; `0` turns the step off (see "Follow-up questions"). Also an allowed `lra.config` key |
+| `LRA_MODERATOR` | `1` | `0` (or `off`, `false`, `no`) turns off the moderator for unused notes (see "Moderator"). Also an allowed `lra.config` key |
+| `LRA_PARALLEL` | `2` | concurrent LLM lanes, 1 to 4 (see "Concurrency"); `1` = fully sequential, exactly as before. Also an allowed `lra.config` key |
+| `LRA_HUMAN_NAME` | `You` | display name of the human participant (`run.started.data.human.name`). Also an allowed `lra.config` key |
+| `LRA_INTAKE_WAIT` | `120` (`0` for `overnight`) | seconds the engine waits for the answers to the intake questions (0..600); `POST /api/runs` `intakeWaitSec` wins. Also an allowed `lra.config` key |
+| `LRA_MOCK_ASK` | unset | `1` makes the mock provider ask the requester questions (see "Human in the loop"); without it the mock asks nothing |
+| `LRA_PROVIDER` | `local` | `local`, `openai`, `gemini` or `anthropic`; used until the page saves a choice. Also an allowed `lra.config` key (with `LRA_MODEL`) |
+| `LRA_OPENAI_URL` | `https://api.openai.com/v1` | OpenAI base URL |
+| `LRA_GEMINI_URL` | `https://generativelanguage.googleapis.com/v1beta/openai` | Gemini OpenAI-compatible base URL |
+| `LRA_ANTHROPIC_URL` | `https://api.anthropic.com/v1` | Anthropic Messages API base URL |
 | `OPENAI_API_KEY`, `GEMINI_API_KEY` / `GOOGLE_API_KEY`, `ANTHROPIC_API_KEY` | unset | provider keys; they win over a stored key and cannot be changed from the page |
-| `WOA_KEYSTORE` | unset | `file` forces the key file instead of the macOS Keychain |
-| `WOA_KEYS_FILE` | `~/.config/local-research-agents/keys.json` | key file path (also turns the Keychain off) |
-| `WOA_RETRY_MAX`, `WOA_RETRY_BASE_MS` | `3`, `1000` | retries for 429 and 5xx answers from a cloud provider |
-| `WOA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra free search sources by lens (see "Extra search sources"); `none` disables them. Also an allowed `woa.config` key |
+| `LRA_KEYSTORE` | unset | `file` forces the key file instead of the macOS Keychain |
+| `LRA_KEYS_FILE` | `~/.config/local-research-agents/keys.json` | key file path (also turns the Keychain off) |
+| `LRA_RETRY_MAX`, `LRA_RETRY_BASE_MS` | `3`, `1000` | retries for 429 and 5xx answers from a cloud provider |
+| `LRA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra free search sources by lens (see "Extra search sources"); `none` disables them. Also an allowed `lra.config` key |
 
 ## Agents
 
@@ -177,22 +177,22 @@ Rules, all enforced by the engine (not only requested from the model):
 
 ## Round structure
 
-Agents act one at a time, except where "Concurrency" below says otherwise (`WOA_PARALLEL=1`: strictly one at a time).
+Agents act one at a time, except where "Concurrency" below says otherwise (`LRA_PARALLEL=1`: strictly one at a time).
 
-### Concurrency (`WOA_PARALLEL`)
+### Concurrency (`LRA_PARALLEL`)
 
 One local model, but LM Studio serves several requests at once (continuous batching) and web fetching is I/O, so
-independent work is sent concurrently. `WOA_PARALLEL` (env, or a line in `woa.config`; default `2`, clamped to 1..4,
+independent work is sent concurrently. `LRA_PARALLEL` (env, or a line in `lra.config`; default `2`, clamped to 1..4,
 read on every use; the value of the run is announced in `run.started.parallel`) is the number of lanes:
 
 - **Research**: the two scouts are two lanes. Each lane runs its own questions in order (queries, search, pick, fetch,
   page reader, notes, lead follow-ups) and tells the table as soon as it is done. The skeptic starts when both
   lanes are finished.
-- **Skeptic**: the review batches (12 notes each) go to the model through a pool of `WOA_PARALLEL` lanes; the answers are
+- **Skeptic**: the review batches (12 notes each) go to the model through a pool of `LRA_PARALLEL` lanes; the answers are
   joined in batch order.
 - **Report**: once the outline exists the sections are written through the same pool; the text is assembled in outline
   order whatever finishes first, the recommendation still comes last.
-- `WOA_PARALLEL=1` runs everything one after the other in the old order (the event stream is the old one plus the
+- `LRA_PARALLEL=1` runs everything one after the other in the old order (the event stream is the old one plus the
   additive fields and events named below).
 
 Guarantees: note ids are allocated synchronously, so they are unique and gap-free; the event log is appended
@@ -206,7 +206,7 @@ running. Page fetches and searches in progress are not interrupted; they have th
 requests is the combined throughput). `llm.usage` carries `concurrent` when requests overlapped.
 
 LM Studio: the model is loaded with `--parallel 4` (`lms load --parallel <count>` exists in the installed CLI; the value
-is `max(4, WOA_PARALLEL)`), so up to 4 requests are predicted at the same time. With the llama.cpp backend the KV cache is a
+is `max(4, LRA_PARALLEL)`), so up to 4 requests are predicted at the same time. With the llama.cpp backend the KV cache is a
 single pool of the configured context length shared by all slots (`kv_unified`), not one slice per slot; the sum of the
 contexts of the requests in flight must fit into it (32768 tokens by default), a page-reader request is about 5k.
 `node scripts/bench-parallel.ts` measures what 1, 2 and 4 concurrent requests give on this machine.
@@ -279,17 +279,17 @@ contexts of the requests in flight must fit into it (32768 tokens by default), a
      scout's own notes of this round, is 15 to 300 characters, can be answered by a web search (no question about a
      future price, a private opinion or a yes/no on the future) and is not a near-duplicate of a question already asked
      (shared content words, ignoring the words of the task: at least 2 shared and 60% of the shorter question; the
-     check also covers the other scout's follow-ups). At most `WOA_FOLLOWUPS` (default 2, hard cap 2) are kept per scout
+     check also covers the other scout's follow-ups). At most `LRA_FOLLOWUPS` (default 2, hard cap 2) are kept per scout
      and round. They go through the normal scout path (queries, pick, page reader) in the same round, with the lens of the
      triggering note, and the notes they save carry `followupOf: <noteId>` (note file header `- followupOf: nXXX`,
      `note.saved.data.followupOf`). One level only: follow-up runs ask for no further follow-ups.
      **Not asked** when the limit is 0, when the scout saved no note this round, when less than 25% of the time budget is
      left (`FOLLOWUP_MIN_TIME_LEFT`), or when the model call fails or answers nothing usable (the round simply goes on).
-     Both scouts' lanes (also with `WOA_PARALLEL=1`) run this inside their own lane. Cost: one extra model call per scout
+     Both scouts' lanes (also with `LRA_PARALLEL=1`) run this inside their own lane. Cost: one extra model call per scout
      and round, plus the normal calls of the researched questions (queries, pick, one page-reader call per page).
    - **Extra search sources** (free, no key, fixed public hosts, plain HTTPS GET through the same sandboxed helper as
      `fetch_page`, so private-address protection and redirect handling apply; only the query string is sent). Chosen by
-     lens and by `WOA_EXTRA_SOURCES`: `arxiv` (research, technology; `export.arxiv.org/api/query`, newest first, Atom
+     lens and by `LRA_EXTRA_SOURCES`: `arxiv` (research, technology; `export.arxiv.org/api/query`, newest first, Atom
      parsed by hand; label `arXiv`), `openalex` (research; `api.openalex.org/works`, publications since the previous
      year, 5 results; label `OpenAlex`), `hn` (technology, practice; `hn.algolia.com/api/v1/search`, stories of the last
      year with an external url; label `HN`). Each fails soft: on any error it returns no results, logs one line on the
@@ -371,7 +371,7 @@ contexts of the requests in flight must fit into it (32768 tokens by default), a
    - *Dates.* The section and recommendation prompts carry today's date and say that anything dated after it is planned, never
      written in the past tense.
    **Recomposing a report.** `node scripts/recompose.ts <runId> [--mock]` re-runs only the report composition (outline,
-   sections, recommendation, the passes above, Sources) from the run's existing notes with `WOA_MODEL` (else the run's model), or
+   sections, recommendation, the passes above, Sources) from the run's existing notes with `LRA_MODEL` (else the run's model), or
    the mock provider, and writes `runs/<runId>/report.recomposed.md`. No harvest, reader or judge; sections are all
    rewritten (in-memory cache); `report.md`, `events.jsonl`, `run.json`, the notes and `sections.json` are never modified.
    **Sources.** After assembly and before the glossary the engine appends `## Sources`: every note the report cites,
@@ -396,7 +396,7 @@ contexts of the requests in flight must fit into it (32768 tokens by default), a
    sentence), a list lead-in ending in a colon, numbering of a numbered list. Citation spacing and list formatting are
    kept. The result is computed from the text as written, so the section cache (which holds the written text) never gets
    shortened text and nothing is rewritten because of the pass. Event `report.deduped`.
-   **Moderator** (`src/engine/moderator.ts`, `WOA_MODERATOR`): after the draft is assembled and before the reader, the
+   **Moderator** (`src/engine/moderator.ts`, `LRA_MODERATOR`): after the draft is assembled and before the reader, the
    engine lists the usable (`keep`/`weak`) notes the draft does not cite. If there are none, nothing happens (no call, no
    event). Otherwise the skeptic makes one model call (task, section headings, the newest 15 of those notes as untrusted
    text) and picks up to 3. Each pick is a new fact, a contradiction or an undrawn consequence, with an existing section
@@ -487,7 +487,7 @@ caused by one agent.
 
 | type | agent | data |
 |---|---|---|
-| `run.started` | – | `{ task, maxRounds, maxMinutes, mock, model, agents: [{id,name,role,color}], parallel, human, intakeWaitSec?, continuedFrom?, focus? }` (`parallel` = `WOA_PARALLEL`, additive; absent in older logs = strictly sequential; `human` = `{ id: "human", name }`, additive, the human is not in `agents`) |
+| `run.started` | – | `{ task, maxRounds, maxMinutes, mock, model, agents: [{id,name,role,color}], parallel, human, intakeWaitSec?, continuedFrom?, focus? }` (`parallel` = `LRA_PARALLEL`, additive; absent in older logs = strictly sequential; `human` = `{ id: "human", name }`, additive, the human is not in `agents`) |
 | `round.started` | – | `{ round, questions: string[], lenses: string[] }` (`lenses[i]` is the lens id of `questions[i]`) |
 | `agent.moved` | yes | `{ to: Place }` |
 | `agent.status` | yes | `{ text }` short "what I am doing now" line, max 80 chars |
@@ -500,7 +500,7 @@ caused by one agent.
 | `report.section.done` | `editor` | `{ round, heading, ok }` additive: a section announced with `cached: false` (the recommendation too) is finished; `ok: false` = it became the placeholder. With concurrent sections several are open at once and this event, not the next `report.section`, ends one. Absent in older logs |
 | `followup.asked` | scout | `{ round, question, lens, fromNoteId }` one per follow-up question, before its research starts; the notes saved for it have `followupOf` = `fromNoteId` on `note.saved` and in the note file |
 | `report.deduped` | `editor` | `{ round, stage: "draft"\|"moderated"\|"revised", removed, sections: [{ heading, removed }] }` repeated sentences removed from the report (only emitted when `removed > 0`; later stages count what earlier stages already removed from the same section) |
-| `notes.unused` | `skeptic` | `{ round, uncited, picked: [{ noteId, kind: "fact"\|"contradiction"\|"consequence", section, isNew, reason, placed }], placed, later: string[], failed?: true }` (`later`: ids the model found relevant but not worth a rewrite; they and the unplaced picks become open threads) result of the moderator; absent when nothing was uncited or `WOA_MODERATOR=0` |
+| `notes.unused` | `skeptic` | `{ round, uncited, picked: [{ noteId, kind: "fact"\|"contradiction"\|"consequence", section, isNew, reason, placed }], placed, later: string[], failed?: true }` (`later`: ids the model found relevant but not worth a rewrite; they and the unplaced picks become open threads) result of the moderator; absent when nothing was uncited or `LRA_MODERATOR=0` |
 | `report.updated` | yes | `{ version, chars }` (emitted twice per round when the reader ran: the assembled draft, then the revised report with glossary; once when the reader failed) |
 | `report.reviewed` | `reader` | `{ round, terms: [{term, explanation}], unclear: string[] }` (only when the reader returned usable JSON) |
 | `judge.verdict` | yes | `{ round, score, done, missing: string[], lensesCovered: string[] }` (lenses the report draws on, in lens order) |
@@ -532,7 +532,7 @@ Clients must ignore unknown event types and unknown fields in `data`.
   agent checked: notes for the skeptic, terms explained for the reader, verdicts for the judge. After `run.finished`
   every agent is `done`. Replaying a finished run ends in that state.
 - `S.generatingIds` – every agent id that is waiting for the model right now, in team order (several at once with
-  `WOA_PARALLEL > 1`): an `agent.status` that is followed by an LLM call adds the agent, its tool calls and its `llm.usage`
+  `LRA_PARALLEL > 1`): an `agent.status` that is followed by an LLM call adds the agent, its tool calls and its `llm.usage`
   remove it (the editor stays in while a section is still open, the skeptic while its review has no answer); always `[]` for mock runs.
 - `S.generating` – the first of `S.generatingIds` or `null` (kept for older readers).
 
@@ -633,33 +633,33 @@ Only one run can be active at a time. If the server starts and finds a run with
 `status: "running"`, it marks it finished with reason `error`, message
 `"server restarted"`.
 
-## Settings (woa.config)
+## Settings (lra.config)
 
-The Settings page reads and writes a few settings through `GET` / `PUT /api/settings`. They live in `woa.config`
-(`WOA_CONFIG`, git-ignored, plain `KEY=VALUE`); the page never writes a secret there and never writes any other key.
+The Settings page reads and writes a few settings through `GET` / `PUT /api/settings`. They live in `lra.config`
+(`LRA_CONFIG`, git-ignored, plain `KEY=VALUE`); the page never writes a secret there and never writes any other key.
 
 | Key | JSON value | Written as | Applies |
 |---|---|---|---|
-| `WOA_FOLLOWUPS` | integer 0..2 | `0`..`2` | next run |
-| `WOA_MODERATOR` | boolean | `1` / `0` | next run |
-| `WOA_PARALLEL` | integer 1..4 (the page uses 2 for on, 1 for off) | `1`..`4` | next run |
-| `WOA_AGENT_NAMES` | `{ "<agent id>": "name" }`, at most 24 characters, no quotes or commas; an empty name is the default; ids not sent stay as they are | `scout-a=Ada,...` (only names that differ from the default) | next run |
-| `WOA_HUMAN_NAME` | string, at most 40 characters, no quotes | the text (`You` removes the line) | next run |
-| `WOA_INTAKE_WAIT` | integer 0..600 | the number | next run |
-| `WOA_EXTRA_SOURCES` | boolean (`false` = `none`; `true` = all three, the line is removed) | `none` or removed | next run |
-| `WOA_LOCAL_SERVER` | `"lmstudio"`, `"ollama"`, `"llamacpp"`, `"splash"` or `"custom"` | the value, or removed for `lmstudio` | next run |
-| `WOA_LLM_URL` | text: an `http(s)` address with no user name, password, query or fragment, at most 300 characters; a missing scheme becomes `http://` and a missing path `/v1`; `""` = the default of the selected server | the normalized address, or removed when empty | next run |
-| `WOA_LOCAL_MODEL` | text, at most 200 characters, no quotes or control characters; `""` = no choice | the model id, or removed when empty | next run |
-| `WOA_SEARCH` | `"searxng"` or `"ddg"` | the text | after a restart: the search engine is chosen once, when the app starts its services |
+| `LRA_FOLLOWUPS` | integer 0..2 | `0`..`2` | next run |
+| `LRA_MODERATOR` | boolean | `1` / `0` | next run |
+| `LRA_PARALLEL` | integer 1..4 (the page uses 2 for on, 1 for off) | `1`..`4` | next run |
+| `LRA_AGENT_NAMES` | `{ "<agent id>": "name" }`, at most 24 characters, no quotes or commas; an empty name is the default; ids not sent stay as they are | `scout-a=Ada,...` (only names that differ from the default) | next run |
+| `LRA_HUMAN_NAME` | string, at most 40 characters, no quotes | the text (`You` removes the line) | next run |
+| `LRA_INTAKE_WAIT` | integer 0..600 | the number | next run |
+| `LRA_EXTRA_SOURCES` | boolean (`false` = `none`; `true` = all three, the line is removed) | `none` or removed | next run |
+| `LRA_LOCAL_SERVER` | `"lmstudio"`, `"ollama"`, `"llamacpp"`, `"splash"` or `"custom"` | the value, or removed for `lmstudio` | next run |
+| `LRA_LLM_URL` | text: an `http(s)` address with no user name, password, query or fragment, at most 300 characters; a missing scheme becomes `http://` and a missing path `/v1`; `""` = the default of the selected server | the normalized address, or removed when empty | next run |
+| `LRA_LOCAL_MODEL` | text, at most 200 characters, no quotes or control characters; `""` = no choice | the model id, or removed when empty | next run |
+| `LRA_SEARCH` | `"searxng"` or `"ddg"` | the text | after a restart: the search engine is chosen once, when the app starts its services |
 
 - **Precedence is unchanged.** A variable set in the environment before the app started wins over the file. Such a setting
   is returned with `locked: true` and a `lockedReason`, and `PUT` refuses it with `409`. A key that the file itself supplied
   to the environment is not locked.
 - **Next run, without a restart.** The engine reads these on every call, so a write also updates the environment of the running
   server, and the file is re-read when a run starts (`POST /api/runs`, `POST /api/runs/:id/continue`) when the server reads the
-  file at all (managed mode, or `WOA_CONFIG` set), so editing `woa.config` by hand works too. `PUT` is refused with `409` while a run
+  file at all (managed mode, or `LRA_CONFIG` set), so editing `lra.config` by hand works too. `PUT` is refused with `409` while a run
   is active, so a run never changes its own settings.
-- **After a restart.** `WOA_SEARCH` is saved but not applied: `pendingRestart` is `true` while the saved value differs from the one in use.
+- **After a restart.** `LRA_SEARCH` is saved but not applied: `pendingRestart` is `true` while the saved value differs from the one in use.
 - **The file.** A key that is there is changed in place; a repeated key keeps its first line; a removed value deletes the line; new keys
   are appended. Comments, blank lines, unknown lines and line endings are kept. The file is written through a temporary file and a rename.
   `file.name` is the file name only, never its folder. In a server that does not read the file (`file.read: false`) a change applies to
@@ -690,7 +690,7 @@ from each provider's list-models endpoint.
 ## Local model control (LM Studio)
 
 Lets the user free memory from the UI. The server drives the LM Studio CLI
-(`lms`, found at `WOA_LMS_BIN`, else `~/.lmstudio/bin/lms`, else `lms` on PATH) with
+(`lms`, found at `LRA_LMS_BIN`, else `~/.lmstudio/bin/lms`, else `lms` on PATH) with
 `execFile` and fixed argument arrays, never through a shell.
 
 | Method & path | Body | Response |
@@ -714,29 +714,29 @@ Lets the user free memory from the UI. The server drives the LM Studio CLI
   While a load or unload is in progress `busy` is true and a second load/unload
   returns `409`.
 - `selected` is the model the next run will use: the model most recently loaded
-  through this API, else `WOA_MODEL`, else the single loaded LLM if exactly one is
+  through this API, else `LRA_MODEL`, else the single loaded LLM if exactly one is
   loaded, else `null`. The engine never picks "the first id from `/models`" (that
   list includes models that are not loaded). `GET /api/config` returns the same
   value as `model`.
 - `POST /api/runs` without `mock` returns `409 { "error": "no model loaded" }` when
   nothing is loaded.
 - If `lms` cannot be found, `lmsAvailable` is false, lists are empty, load/unload
-  return `501`, and runs still work against whatever `WOA_LLM_URL` serves with
-  `WOA_MODEL`.
+  return `501`, and runs still work against whatever `LRA_LLM_URL` serves with
+  `LRA_MODEL`.
 
 ### Local model server: LM Studio or Splash
 
-`WOA_LOCAL_SERVER` (`lmstudio`, the default, or `splash`) decides which program answers the `local` provider. It is a normal
+`LRA_LOCAL_SERVER` (`lmstudio`, the default, or `splash`) decides which program answers the `local` provider. It is a normal
 setting: validated, shown as locked when the environment sets it, refused with `409` while a run is active, applied from the next run.
 The base URL is one function (`localBaseUrl()` in `src/engine/local-server.ts`, used by the chat client and the provider list):
-`WOA_LLM_URL` if set, else `http://localhost:1234/v1` for LM Studio, else `http://localhost:${SPLASH_PORT || 8000}/v1` for Splash.
+`LRA_LLM_URL` if set, else `http://localhost:1234/v1` for LM Studio, else `http://localhost:${SPLASH_PORT || 8000}/v1` for Splash.
 
 Splash is a CLI the person starts in a terminal (`splash serve --model OWNER/REPO[:VARIANT]`), one model per process, OpenAI-compatible
 under `/v1`, no key. The app only talks to it: it never starts, stops or configures Splash, and with Splash selected it never runs `lms`.
 
 - `GET /api/model` returns `{ "server": "splash", "lmsAvailable": false, "serverRunning", "busy": false, "selected", "loaded", "available": [] }`
   built from `GET {base}/models`: `serverRunning` is whether it answered, `loaded` is the model(s) it reports (`sizeBytes` 0), `selected` is
-  the first of them. A saved `WOA_MODEL` that Splash does not serve is ignored.
+  the first of them. A saved `LRA_MODEL` that Splash does not serve is ignored.
 - `POST /api/model/load`, `POST /api/model/unload` and `POST /api/models/download` answer `409`
   `Splash loads its model when you start it: splash serve --model <model>`. (`POST /api/models/download/cancel` is unchanged.)
 - `POST /api/runs` (and a continuation of a local run) starts whenever `/models` answers with a model, and uses the first one. Otherwise `409`:
@@ -748,21 +748,21 @@ under `/v1`, no key. The app only talks to it: it never starts, stops or configu
 ### Connected servers: Ollama, llama.cpp and any other address
 
 Servers come in two kinds (`LOCAL_SERVER_DEFS` in `src/engine/local-server.ts`): LM Studio is **managed** (the app controls it through
-`lms`); every other value of `WOA_LOCAL_SERVER` is **connected**: the person starts it and the app only talks to it, exactly as with Splash.
+`lms`); every other value of `LRA_LOCAL_SERVER` is **connected**: the person starts it and the app only talks to it, exactly as with Splash.
 `ollama`, `llamacpp` and `custom` differ from each other only in their label, default address and the start command shown to the person.
 
 - `GET /api/model` returns `{ "server": "ollama" | "llamacpp" | "custom", "lmsAvailable": false, "serverRunning", "busy": false, "selected", "loaded", "available" }`
   built from `GET {base}/models`. `available` is the list (`name` = `key`, `sizeBytes` 0) without the obvious non-chat ids
-  (embeddings, rerankers, speech). `selected` is `WOA_LOCAL_MODEL` if the server lists it, else `WOA_MODEL` if the server lists it, else the
+  (embeddings, rerankers, speech). `selected` is `LRA_LOCAL_MODEL` if the server lists it, else `LRA_MODEL` if the server lists it, else the
   only model when there is exactly one, else `null`. `loaded` is `[selected]` or empty: the app does not know what the server holds in memory.
-- The model is chosen with `PUT /api/settings { "settings": { "WOA_LOCAL_MODEL": "<id>" } }`, not with `POST /api/model/load`.
+- The model is chosen with `PUT /api/settings { "settings": { "LRA_LOCAL_MODEL": "<id>" } }`, not with `POST /api/model/load`.
 - `POST /api/model/load`, `POST /api/model/unload` and `POST /api/models/download` answer `409`
   `<Label> is not controlled by this app: it loads and unloads its models itself. Choose the model in Settings.`
 - `POST /api/runs` answers `409` when the server does not answer (`<Label> is not running. Start it in a terminal with \`<command>\`, or check
   its address in Settings.`; for `custom`: `The model server does not answer. Start it, or check its address in Settings.`), when it lists
   several models and none is chosen (`<Label> lists more than one model. Choose one in Settings.`) or when it lists none
   (`<Label> is running but lists no model.`).
-- The page changes the server with one `PUT` that also sets `WOA_LLM_URL` and `WOA_LOCAL_MODEL` to `null` when they came from the file, so
+- The page changes the server with one `PUT` that also sets `LRA_LLM_URL` and `LRA_LOCAL_MODEL` to `null` when they came from the file, so
   the new server starts at its own address. `web/core.js` keeps a copy of the table (`LOCAL_SERVERS`) for labels and commands.
 - The app cannot set the context window or the number of parallel slots of a connected server; the page says so.
 - Managed startup only probes and reports, as with Splash; `lms` is never run.
@@ -796,7 +796,7 @@ Helps a new install pick a model that fits the machine. Code: `src/engine/hardwa
   download may remain in LM Studio's folder. A running download is terminated on managed shutdown. After `done`, the
   model appears in `GET /api/model` `available`; loading it is the normal `POST /api/model/load`.
 
-## Managed mode (WOA_MANAGED=1)
+## Managed mode (LRA_MANAGED=1)
 
 Used by `Local Research Agents.app` / `npm run app`. Off by default, so `npm start`, `npm run mock` and the tests behave as before.
 Everything external is run with `execFile` and fixed argument arrays (no shell). Any failure is soft: it is
@@ -804,17 +804,17 @@ reported in the state and the server keeps working.
 
 Start (in the background; the HTTP server is already up and the page shows progress):
 
-1. Read `woa.config` (allowed keys only: `WOA_MODEL`, `WOA_SEARCH`, `WOA_SEARXNG_URL`, `WOA_SEARXNG_CONTAINER`,
-   `WOA_LLM_URL`, `WOA_LOCAL_SERVER`, `WOA_LMS_BIN`; variables already in the environment win). `WOA_SEARXNG_URL` defaults to
+1. Read `lra.config` (allowed keys only: `LRA_MODEL`, `LRA_SEARCH`, `LRA_SEARXNG_URL`, `LRA_SEARXNG_CONTAINER`,
+   `LRA_LLM_URL`, `LRA_LOCAL_SERVER`, `LRA_LMS_BIN`; variables already in the environment win). `LRA_SEARXNG_URL` defaults to
    `http://127.0.0.1:8899` in managed mode.
-2. Search: unless `WOA_SEARCH=ddg`, run `docker inspect -f {{.State.Running}} <container>`. Docker daemon down:
+2. Search: unless `LRA_SEARCH=ddg`, run `docker inspect -f {{.State.Running}} <container>`. Docker daemon down:
    `open -ga OrbStack` (else `Docker`) once and wait up to 30 s. Container stopped: `docker start <container>`.
    When it is running and answers HTTP (`/healthz`, up to 30 s) the search provider switches to `searxng`;
    in every other case (no docker, daemon down, container missing, no answer) it stays `ddg`. The container is
    never created and no image is pulled.
-3. LM Studio server: if `WOA_LLM_URL/models` does not answer, `lms server start` (recorded as started by us). With a connected server (`WOA_LOCAL_SERVER` other than `lmstudio`) this step only probes `/models` and reports it; nothing is started and `lms` is never run.
-4. Model: with `WOA_MODEL`: if already loaded it is left as is, otherwise the load of "Local model control"
-   (`--context-length 32768 --gpu max --parallel 4`), recorded as loaded by us. Without `WOA_MODEL` nothing is loaded.
+3. LM Studio server: if `LRA_LLM_URL/models` does not answer, `lms server start` (recorded as started by us). With a connected server (`LRA_LOCAL_SERVER` other than `lmstudio`) this step only probes `/models` and reports it; nothing is started and `lms` is never run.
+4. Model: with `LRA_MODEL`: if already loaded it is left as is, otherwise the load of "Local model control"
+   (`--context-length 32768 --gpu max --parallel 4`), recorded as loaded by us. Without `LRA_MODEL` nothing is loaded.
    Models loaded later through `POST /api/model/load` that were not loaded before also count as ours.
 
 Shutdown (`SIGINT`, `SIGTERM`, or `POST /api/shutdown`; a second signal exits at once): stop the active run
@@ -830,12 +830,12 @@ It answers `202` at once and finishes in the background; poll `GET /api/services
 { "managed": true, "phase": "idle|starting|ready|stopping|stopped", "shuttingDown": false, "runActive": false,
   "model":    { "state": "idle|starting|ready|off|unavailable|stopping", "key": "qwen3.6-35b-a3b", "detail": "", "startedByUs": true },
   "lmStudio": { "state": "...", "detail": "", "startedByUs": true },
-  "search":   { "state": "...", "provider": "searxng|ddg", "container": "woa-searxng", "url": "http://127.0.0.1:8899",
+  "search":   { "state": "...", "provider": "searxng|ddg", "container": "lra-searxng", "url": "http://127.0.0.1:8899",
                 "detail": "why DuckDuckGo is used, if it is", "startedByUs": true } }
 ```
 
 `provider` is also what the engine uses for `web_search`; it can change at runtime. Outside managed mode
-`managed` is false and `provider` follows `WOA_SEARCH`.
+`managed` is false and `provider` follows `LRA_SEARCH`.
 
 ## Writing style for agent output
 
@@ -855,7 +855,7 @@ Applies to everything agents write for a human: notes, table talk, the report.
 
 ## Mock provider
 
-`mock: true` (or `WOA_MOCK=1`) replaces the LLM and both web tools with a
+`mock: true` (or `LRA_MOCK=1`) replaces the LLM and both web tools with a
 deterministic fake that needs no network and no model: it produces plausible
 questions (one per lens), 3 notes plus one lead follow-up note per scout per round tagged with lens, source type and
 date, following the harvest shape (three searches, an extra-source search for research and technology questions, the pick said aloud, the fetch, the note, and once per scout and round a page with a visible `no note:` reason), mixed skeptic answers (off topic, duplicate, no checkable claim; most sources are primary or publication, one in six an aggregator, and one vendor claim, so the engine derives a few weak notes), an outline with one section per lens, section texts (unchanged sections are reused from
@@ -867,9 +867,9 @@ Most mock notes are kept (the 9th is off topic, the 16th a duplicate of n001, th
 
 ## Human in the loop
 
-The requester is a seventh participant: id `human`, display name `WOA_HUMAN_NAME` (default "You"; announced in
+The requester is a seventh participant: id `human`, display name `LRA_HUMAN_NAME` (default "You"; announced in
 `run.started.data.human`, not part of `agents`). Everything runs fully automatically when the human says nothing: a run without
-context, questions or comments has no `human.*` event at all. The mock provider asks nothing unless `WOA_MOCK_ASK=1`.
+context, questions or comments has no `human.*` event at all. The mock provider asks nothing unless `LRA_MOCK_ASK=1`.
 The human state (`context`, `facts`, `questions`, `inputs`, `waiting` in `GET /api/runs/:id`) is the replay of the `human.*` events.
 
 **Context facts.** `POST /api/runs` accepts `context` (string, at most 2000 characters; stored in `run.json`). It becomes facts
@@ -886,7 +886,7 @@ task already state, each with an `assumption`. `human.asked` carries `why` and 0
 without the LLM: `Budget: up to 100 EUR per month (answer to: What is your monthly budget?)`. `human.skipped`, and a question that
 stays open, mean the assumption stands; a skipped question can still be answered later.
 **Intake wait**: after intake questions the engine emits `human.waiting` and waits up to `intakeWaitSec` (request field, else
-`WOA_INTAKE_WAIT`, else 120; 0 for `overnight`) before planning; it ends early when every intake question is answered or skipped
+`LRA_INTAKE_WAIT`, else 120; 0 for `overnight`) before planning; it ends early when every intake question is answered or skipped
 (`human.resumed` `answered`, or `skipped` when none was answered), on `{ kind: "continue" }` (`skipped`) or at the timeout
 (`timeout`). Nothing is asked, nothing waited for, when the task and the context already answer the questions. A stop request or the
 time limit ends the wait.

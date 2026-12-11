@@ -323,7 +323,7 @@ function renderRunLine() {
 
 /** The wait select: "Team default" first, so a run only overrides it when this field is changed. */
 function renderWaitOptions() {
-  const def = store.settings && store.settings.settings.WOA_INTAKE_WAIT ? store.settings.settings.WOA_INTAKE_WAIT.value : 120;
+  const def = store.settings && store.settings.settings.LRA_INTAKE_WAIT ? store.settings.settings.LRA_INTAKE_WAIT.value : 120;
   const label = (sec) => (sec === 0 ? 'not at all' : sec < 120 && sec % 60 ? sec + ' seconds' : sec % 60 === 0 ? sec / 60 + (sec === 60 ? ' minute' : ' minutes') : sec + ' seconds');
   const key = String(def);
   if (form.intake.dataset.def === key) return;

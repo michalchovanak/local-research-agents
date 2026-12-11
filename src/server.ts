@@ -239,8 +239,8 @@ async function handleProviders(req: http.IncomingMessage, res: http.ServerRespon
   }
 }
 
-/** The settings file is read at start-up and at the start of each run when the app manages the server or WOA_CONFIG names it. */
-const settingsFileRead = (): boolean => isManaged() || !!process.env.WOA_CONFIG;
+/** The settings file is read at start-up and at the start of each run when the app manages the server or LRA_CONFIG names it. */
+const settingsFileRead = (): boolean => isManaged() || !!process.env.LRA_CONFIG;
 const syncSettings = (): void => { if (settingsFileRead()) syncEnv(defaultCtx()); };
 
 /** /api/settings: GET reads, PUT writes (whitelisted keys, every value validated; refused while a run is active). Same-origin like /api/providers. */
@@ -286,7 +286,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     const act = getActive();
     if (act.provider !== 'local') {
       // a cloud provider is active: nothing is asked of LM Studio
-      return sendJson(res, 200, { llmUrl: llmUrl(), localServer: localServer(), model: act.model, provider: act.provider, search: searchProvider(), mockForced: process.env.WOA_MOCK === '1', llmReachable: null, parallel: parallelism() });
+      return sendJson(res, 200, { llmUrl: llmUrl(), localServer: localServer(), model: act.model, provider: act.provider, search: searchProvider(), mockForced: process.env.LRA_MOCK === '1', llmReachable: null, parallel: parallelism() });
     }
     const [probe, ms] = await Promise.all([probeModels(2000), getModelState()]);
     return sendJson(res, 200, {
@@ -295,7 +295,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       model: ms.selected,
       provider: 'local',
       search: searchProvider(),
-      mockForced: process.env.WOA_MOCK === '1',
+      mockForced: process.env.LRA_MOCK === '1',
       llmReachable: probe.reachable,
       parallel: parallelism(),
     });
@@ -309,7 +309,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   if (parts.length === 1 && parts[0] === 'shutdown') {
     if (method !== 'POST') return fail(res, 405, 'method not allowed');
     if (!sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
-    if (!isManaged()) return fail(res, 409, 'the server was not started in managed mode (WOA_MANAGED=1)');
+    if (!isManaged()) return fail(res, 409, 'the server was not started in managed mode (LRA_MANAGED=1)');
     void shutdown();
     return sendJson(res, 202, { ok: true, stopping: true });
   }
@@ -419,7 +419,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
         intakeWaitSec = w;
       }
       if (activeRun()) return fail(res, 409, 'a run is already active');
-      const mock = body.mock === true || process.env.WOA_MOCK === '1';
+      const mock = body.mock === true || process.env.LRA_MOCK === '1';
       let model = '';
       let provider: ProviderId = 'local';
       if (!mock) {
@@ -573,7 +573,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       depth = b.depth as DepthPreset;
     }
     const preset = b.depth !== undefined && b.depth !== null ? DEPTH_PRESETS[depth!] : { maxRounds: run.maxRounds, maxMinutes: run.maxMinutes };
-    const mock = run.mock || b.mock === true || process.env.WOA_MOCK === '1';
+    const mock = run.mock || b.mock === true || process.env.LRA_MOCK === '1';
     let model = '';
     let provider: ProviderId = 'local';
     if (!mock) {
@@ -740,8 +740,8 @@ if (import.meta.main) {
   if (isManaged()) {
     const file = configPath();
     const applied = loadConfigFile(file);
-    if (applied.length) console.log(`woa.config: applied ${applied.join(', ')}`);
-    process.env.WOA_SEARXNG_URL ||= 'http://127.0.0.1:8899'; // the project's own container mapping
+    if (applied.length) console.log(`lra.config: applied ${applied.join(', ')}`);
+    process.env.LRA_SEARXNG_URL ||= 'http://127.0.0.1:8899'; // the project's own container mapping
   }
   const n = recoverRuns();
   if (n) console.log(`marked ${n} interrupted run(s) as finished (server restarted)`);
@@ -762,7 +762,7 @@ if (import.meta.main) {
         void startServices();
       }
       const addr = s.address();
-      console.log(`Local Research Agents listening on http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : port}${process.env.WOA_MOCK === '1' ? ' (mock)' : ''}`);
+      console.log(`Local Research Agents listening on http://127.0.0.1:${typeof addr === 'object' && addr ? addr.port : port}${process.env.LRA_MOCK === '1' ? ' (mock)' : ''}`);
     })
     .catch((e) => {
       console.error('failed to start:', e instanceof Error ? e.message : e);

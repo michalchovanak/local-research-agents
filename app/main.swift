@@ -270,7 +270,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     p.arguments = [script.path]
     p.currentDirectoryURL = projectURL
     var env = ProcessInfo.processInfo.environment
-    env["WOA_PROJECT"] = projectURL.path
+    env["LRA_PROJECT"] = projectURL.path
     env["PORT"] = String(port)
     p.environment = env
     p.standardInput = FileHandle.nullDevice

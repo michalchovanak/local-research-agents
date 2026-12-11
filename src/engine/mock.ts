@@ -1,5 +1,5 @@
 // Deterministic fake provider: no network, no model. Emits the same events as a real run.
-// WOA_MOCK_SPEED scales the pauses (default 1 = 300-900 ms per step; tests use a tiny value).
+// LRA_MOCK_SPEED scales the pauses (default 1 = 300-900 ms per step; tests use a tiny value).
 
 import { LENS_HEADINGS, LENS_IDS, activeLenses, freshQuestion, lensesCited, templateQuestion, underCovered } from './lenses.ts';
 import type { Ctx, Provider, Question, Review, SourceType } from './types.ts';
@@ -14,7 +14,7 @@ function short(task: string, n = 60): string {
 }
 
 /**
- * The mock asks the requester questions only when WOA_MOCK_ASK=1 (so every other mock run behaves exactly as before):
+ * The mock asks the requester questions only when LRA_MOCK_ASK=1 (so every other mock run behaves exactly as before):
  * intake: budget and team size; later rounds: region; after the verdict: tools already in use. The engine drops the ones the
  * task or the facts already answer.
  */
@@ -46,7 +46,7 @@ const FOLLOWUP_BANK = [
 export function createMockProvider(): Provider {
   let tick = 0;
   const pause = (ctx: Ctx) => {
-    const speed = Number(process.env.WOA_MOCK_SPEED ?? '1');
+    const speed = Number(process.env.LRA_MOCK_SPEED ?? '1');
     const ms = 300 + ((tick++ * 137) % 601);
     return ctx.sleep(Number.isFinite(speed) ? ms * speed : ms);
   };
@@ -266,7 +266,7 @@ export function createMockProvider(): Provider {
     },
 
     async askHuman(ctx, input) {
-      if (process.env.WOA_MOCK_ASK !== '1') return [];
+      if (process.env.LRA_MOCK_ASK !== '1') return [];
       await pause(ctx);
       return MOCK_QUESTIONS[input.phase] ?? [];
     },

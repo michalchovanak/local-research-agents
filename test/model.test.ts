@@ -7,10 +7,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-model-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_MOCK_SPEED = '1';
-delete process.env.WOA_MODEL;
-delete process.env.WOA_MOCK;
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_MOCK_SPEED = '1';
+delete process.env.LRA_MODEL;
+delete process.env.LRA_MOCK;
 
 const lms = await import('../src/engine/lms.ts');
 const { startServer } = await import('../src/server.ts');
@@ -54,7 +54,7 @@ let server: http.Server;
 let base = '';
 before(async () => {
   await new Promise<void>((r) => llm.listen(0, '127.0.0.1', r));
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(llm.address() as { port: number }).port}/v1`;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(llm.address() as { port: number }).port}/v1`;
   server = await startServer(0);
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
 });
@@ -94,9 +94,9 @@ test('state: llm-only lists, selected rules, /api/config follows selected', asyn
 
   loaded = ['small-model', 'big-model'];
   assert.equal((await api('/api/model')).json().selected, null); // ambiguous
-  process.env.WOA_MODEL = 'big-model';
+  process.env.LRA_MODEL = 'big-model';
   assert.equal((await api('/api/model')).json().selected, 'big-model');
-  delete process.env.WOA_MODEL;
+  delete process.env.LRA_MODEL;
 });
 
 test('runs: 409 "no model loaded" when nothing is loaded; mock runs never need one', async () => {

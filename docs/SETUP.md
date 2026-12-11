@@ -76,7 +76,7 @@ What a connected server needs:
 - **About 32,000 tokens of context.** The app cannot set this on a connected server; set it where
   you start the server (for Ollama the context length setting, for llama.cpp `-c`). With a smaller
   window long pages and notes are cut short and the report gets worse.
-- **Parallel requests.** The team sends up to `WOA_PARALLEL` requests at once (2 by default). If
+- **Parallel requests.** The team sends up to `LRA_PARALLEL` requests at once (2 by default). If
   your server handles one request at a time, it still works, only slower. Some servers divide the
   context window among parallel slots; if yours does, raise the window or turn off parallel
   requests under **Settings > Research steps**.
@@ -85,9 +85,9 @@ What a connected server needs:
 If the address is not this computer, your task, the pages the team reads and its notes are sent to
 that machine. The page tells you when that is the case.
 
-The choices are saved in `woa.config` as `WOA_LOCAL_SERVER` (`lmstudio`, `ollama`, `llamacpp`,
-`splash` or `custom`), `WOA_LLM_URL` (the address) and `WOA_LOCAL_MODEL` (the model on a connected
-server), and apply from the next run. `WOA_LLM_URL`, when set, wins over every usual address.
+The choices are saved in `lra.config` as `LRA_LOCAL_SERVER` (`lmstudio`, `ollama`, `llamacpp`,
+`splash` or `custom`), `LRA_LLM_URL` (the address) and `LRA_LOCAL_MODEL` (the model on a connected
+server), and apply from the next run. `LRA_LLM_URL`, when set, wins over every usual address.
 
 Status: LM Studio and Splash have been used for full research runs. Ollama, llama.cpp and other
 servers share Splash's code path and are tested against a stand-in server, but nobody has reported
@@ -134,8 +134,8 @@ npm run searxng
 ```
 
 The command writes `searxng/settings.yml` with a fresh secret key, creates a container named
-`woa-searxng` on `http://127.0.0.1:8899`, waits until it answers a search and notes the address in
-`woa.config`. Running it again is safe: it starts the container if it is stopped and never
+`lra-searxng` on `http://127.0.0.1:8899`, waits until it answers a search and notes the address in
+`lra.config`. Running it again is safe: it starts the container if it is stopped and never
 overwrites your settings file. `npm run searxng -- remove` removes the container and keeps the
 settings.
 
@@ -146,16 +146,16 @@ Then:
 - **From a terminal**, start the tool with the search engine named, as the command prints at the end:
 
   ```bash
-  WOA_SEARCH=searxng WOA_SEARXNG_URL=http://127.0.0.1:8899 npm start
+  LRA_SEARCH=searxng LRA_SEARXNG_URL=http://127.0.0.1:8899 npm start
   ```
 
-  Started this way the container has to be running already (`docker start woa-searxng`).
+  Started this way the container has to be running already (`docker start lra-searxng`).
 
 The settings file turns on more web engines than SearXNG's default. With only one or two, a busy
 day of research gets them blocked and every search comes back empty; the team then stops the run
 and says so. You can edit `searxng/settings.yml`; restart the container afterwards.
 
-If port 8899 is taken, choose another: `WOA_SEARXNG_URL=http://127.0.0.1:8898 npm run searxng`.
+If port 8899 is taken, choose another: `LRA_SEARXNG_URL=http://127.0.0.1:8898 npm run searxng`.
 
 The app starts and stops this container but never creates it; `npm run searxng` is the one place
 that does.
@@ -172,38 +172,38 @@ provider before the first run. Search and page requests go to the web as before.
 Keys are read from `OPENAI_API_KEY`, `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) and `ANTHROPIC_API_KEY`
 if set. Keys you paste into the page are kept in the macOS Keychain, or in a private file
 (`~/.config/local-research-agents/keys.json`, readable only by you) on other systems. A key is
-never shown again, and never written to a report, note, log or `woa.config`. The app shows token
+never shown again, and never written to a report, note, log or `lra.config`. The app shows token
 counts for each run but no prices.
 
 ## Configuration file
 
-The Settings page saves its changes to `woa.config` in the project folder (git-ignored; comments
-and other lines in it are kept). Without a `woa.config` the page creates one the first time you
-change something. To start from a template, copy `woa.config.example`.
+The Settings page saves its changes to `lra.config` in the project folder (git-ignored; comments
+and other lines in it are kept). Without a `lra.config` the page creates one the first time you
+change something. To start from a template, copy `lra.config.example`.
 
 Most settings apply to the next run with no restart; the search engine applies after you restart
 the app, and the page says so. A setting that is also set as an environment variable outside the
 file is shown as locked, because the environment wins.
 
 Some variables are only in the file or the environment, not on the page: `PORT`,
-`WOA_LMS_BIN`, `WOA_MODEL`, `WOA_SEARXNG_URL`, `WOA_SEARXNG_CONTAINER`, `WOA_PROVIDER` and the
-other `WOA_` tuning variables. The most useful ones:
+`LRA_LMS_BIN`, `LRA_MODEL`, `LRA_SEARXNG_URL`, `LRA_SEARXNG_CONTAINER`, `LRA_PROVIDER` and the
+other `LRA_` tuning variables. The most useful ones:
 
 | Variable | Default | Meaning | On the Settings page |
 |---|---|---|---|
 | `PORT` | `4317` | port of the local server | no |
-| `WOA_LOCAL_SERVER` | `lmstudio` | `lmstudio`, `ollama`, `llamacpp`, `splash` or `custom`: the local model server | Model (next run) |
-| `WOA_LLM_URL` | the usual address of the chosen server | address of the OpenAI-compatible server; wins over every usual address | Model, for a connected server (next run) |
-| `WOA_LOCAL_MODEL` | none | the model to use on a connected server that lists several | Model (next run) |
-| `WOA_MODEL` | none | model to load at startup | no (the Model section loads one now) |
-| `WOA_SEARCH` | `ddg` | `ddg` or `searxng` | Search (after a restart) |
-| `WOA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra search sources, `none` = off | Search |
-| `WOA_PARALLEL` | `2` | requests sent to the model at once, 1 to 4 | Research steps (on or off) |
-| `WOA_FOLLOWUPS` | `2` | follow-up questions per scout and round, 0 to 2 (0 = off) | Research steps |
-| `WOA_MODERATOR` | `1` | `0` stops the skeptic from looking for unused notes before the report is read | Research steps |
-| `WOA_INTAKE_WAIT` | `120` | seconds the team waits for your first answers, 0 to 600 | Team |
-| `WOA_HUMAN_NAME` | `You` | the name shown on your desk | Team |
-| `WOA_AGENT_NAMES` | Ada, Bruno, Sol, Edith, Nora, Jude | rename the team, for example `scout-a=Ada,judge=Jude` | Team |
+| `LRA_LOCAL_SERVER` | `lmstudio` | `lmstudio`, `ollama`, `llamacpp`, `splash` or `custom`: the local model server | Model (next run) |
+| `LRA_LLM_URL` | the usual address of the chosen server | address of the OpenAI-compatible server; wins over every usual address | Model, for a connected server (next run) |
+| `LRA_LOCAL_MODEL` | none | the model to use on a connected server that lists several | Model (next run) |
+| `LRA_MODEL` | none | model to load at startup | no (the Model section loads one now) |
+| `LRA_SEARCH` | `ddg` | `ddg` or `searxng` | Search (after a restart) |
+| `LRA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra search sources, `none` = off | Search |
+| `LRA_PARALLEL` | `2` | requests sent to the model at once, 1 to 4 | Research steps (on or off) |
+| `LRA_FOLLOWUPS` | `2` | follow-up questions per scout and round, 0 to 2 (0 = off) | Research steps |
+| `LRA_MODERATOR` | `1` | `0` stops the skeptic from looking for unused notes before the report is read | Research steps |
+| `LRA_INTAKE_WAIT` | `120` | seconds the team waits for your first answers, 0 to 600 | Team |
+| `LRA_HUMAN_NAME` | `You` | the name shown on your desk | Team |
+| `LRA_AGENT_NAMES` | Ada, Bruno, Sol, Edith, Nora, Jude | rename the team, for example `scout-a=Ada,judge=Jude` | Team |
 
-The full list is in [PROTOCOL.md](PROTOCOL.md#configuration-environment). The `WOA_` prefix is the
-project's working name, "world of agents".
+The full list is in [PROTOCOL.md](PROTOCOL.md#configuration-environment). `LRA_` stands for
+Local Research Agents.

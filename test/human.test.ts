@@ -9,14 +9,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-human-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_MOCK_SPEED = '0.01';
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-process.env.WOA_PARALLEL = '2';
-delete process.env.WOA_MODEL;
-delete process.env.WOA_MOCK_ASK;
-delete process.env.WOA_INTAKE_WAIT;
-delete process.env.WOA_HUMAN_NAME;
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_MOCK_SPEED = '0.01';
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+process.env.LRA_PARALLEL = '2';
+delete process.env.LRA_MODEL;
+delete process.env.LRA_MOCK_ASK;
+delete process.env.LRA_INTAKE_WAIT;
+delete process.env.LRA_HUMAN_NAME;
 
 const { startServer } = await import('../src/server.ts');
 const human = await import('../src/engine/human.ts');
@@ -75,12 +75,12 @@ test('context becomes facts, one per line or sentence, without rewriting; fact t
   assert.equal(human.splitContext(Array.from({ length: 40 }, (_, i) => `Fact number ${i}.`).join('\n')).length, 20);
   assert.ok(!/\[n001\]/.test(human.cleanFactText('as [n001] and [c002] say')));
   assert.equal(human.humanName({}), 'You');
-  assert.equal(human.humanName({ WOA_HUMAN_NAME: ' Sam ' }), 'Sam');
+  assert.equal(human.humanName({ LRA_HUMAN_NAME: ' Sam ' }), 'Sam');
   assert.equal(human.intakeWaitDefault('standard', {}), 120);
   assert.equal(human.intakeWaitDefault('quick', {}), 120);
   assert.equal(human.intakeWaitDefault('overnight', {}), 0);
-  assert.equal(human.intakeWaitDefault('overnight', { WOA_INTAKE_WAIT: '30' }), 30);
-  assert.equal(human.intakeWaitDefault(null, { WOA_INTAKE_WAIT: '9999' }), 600);
+  assert.equal(human.intakeWaitDefault('overnight', { LRA_INTAKE_WAIT: '30' }), 30);
+  assert.equal(human.intakeWaitDefault(null, { LRA_INTAKE_WAIT: '9999' }), 600);
 });
 
 test('an answer becomes a faithful fact without the LLM', () => {
@@ -209,8 +209,8 @@ test('facts, assumptions and instructions reach the prompts; without them the pr
     });
   });
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
-  const prevUrl = process.env.WOA_LLM_URL;
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+  const prevUrl = process.env.LRA_LLM_URL;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
   try {
     const mkCtx = (withFacts: boolean): Ctx =>
       ({
@@ -263,8 +263,8 @@ test('facts, assumptions and instructions reach the prompts; without them the pr
     assert.match(q, /\[c001\] Budget/);
     assert.ok(!/requester/.test(queryPrompt({ task: 'T', question: { text: 'Q?', lens: 'economics' }, n: 3 })));
   } finally {
-    if (prevUrl === undefined) delete process.env.WOA_LLM_URL;
-    else process.env.WOA_LLM_URL = prevUrl;
+    if (prevUrl === undefined) delete process.env.LRA_LLM_URL;
+    else process.env.LRA_LLM_URL = prevUrl;
     fake.closeAllConnections();
     fake.close();
   }
@@ -325,7 +325,7 @@ test('POST /api/runs validates context and intakeWaitSec', async () => {
 // ---------- questions and the intake wait ----------
 
 test('intake: questions are asked, the run waits, an answer and a skip end the wait; answer becomes a fact, skip an assumption', async () => {
-  process.env.WOA_MOCK_ASK = '1';
+  process.env.LRA_MOCK_ASK = '1';
   flow.setIntakeSleeper(neverSleeper);
   try {
     const r = (await post('/api/runs', { task: 'Best e-commerce tools for a small shop', mock: true, intakeWaitSec: 300 })).json();
@@ -378,12 +378,12 @@ test('intake: questions are asked, the run waits, an answer and a skip end the w
     assert.equal((await post(`/api/runs/${r.id}/human`, { kind: 'skip', questionId: fin.questions.find((q: { status: string }) => q.status === 'open')?.id ?? 'q001' })).status, 409);
   } finally {
     flow.setIntakeSleeper();
-    delete process.env.WOA_MOCK_ASK;
+    delete process.env.LRA_MOCK_ASK;
   }
 });
 
 test('intake wait: "continue" ends it; a timeout ends it; zero seconds never waits; nothing is asked when the context answers it', async () => {
-  process.env.WOA_MOCK_ASK = '1';
+  process.env.LRA_MOCK_ASK = '1';
   try {
     flow.setIntakeSleeper(neverSleeper);
     const a = (await post('/api/runs', { task: 'Tools', mock: true, intakeWaitSec: 300, maxRounds: 1 })).json();
@@ -412,12 +412,12 @@ test('intake wait: "continue" ends it; a timeout ends it; zero seconds never wai
     assert.ok(!ed.filter((e) => e.type === 'human.asked').some((e) => /budget|how many people/i.test(e.data.question)), 'task and context already answer budget and team size');
   } finally {
     flow.setIntakeSleeper();
-    delete process.env.WOA_MOCK_ASK;
+    delete process.env.LRA_MOCK_ASK;
   }
 });
 
 test('stopping the run ends the intake wait', async () => {
-  process.env.WOA_MOCK_ASK = '1';
+  process.env.LRA_MOCK_ASK = '1';
   flow.setIntakeSleeper(neverSleeper);
   try {
     const a = (await post('/api/runs', { task: 'Tools', mock: true, intakeWaitSec: 300 })).json();
@@ -426,7 +426,7 @@ test('stopping the run ends the intake wait', async () => {
     assert.equal((await finished(a.id)).reason, 'stopped');
   } finally {
     flow.setIntakeSleeper();
-    delete process.env.WOA_MOCK_ASK;
+    delete process.env.LRA_MOCK_ASK;
   }
 });
 
@@ -489,7 +489,7 @@ test('comment tags have immediate effects; same-origin and validation; comments 
 // ---------- triage ----------
 
 test('triage: every action, its effects, one resolution per input; research questions join the next plan', async () => {
-  process.env.WOA_MOCK_ASK = '1';
+  process.env.LRA_MOCK_ASK = '1';
   flow.setIntakeSleeper(neverSleeper);
   try {
     const r = (await post('/api/runs', { task: 'Triage test', mock: true, intakeWaitSec: 300, maxRounds: 1, context: 'Budget: 100 EUR per month.' })).json();
@@ -530,7 +530,7 @@ test('triage: every action, its effects, one resolution per input; research ques
     assert.ok(!fin.facts.some((f: { text: string }) => /uptime/.test(f.text)));
   } finally {
     flow.setIntakeSleeper();
-    delete process.env.WOA_MOCK_ASK;
+    delete process.env.LRA_MOCK_ASK;
   }
 });
 
@@ -671,8 +671,8 @@ test('an unresolved request blocks acceptance and triggers another round', async
   }
 });
 
-test('WOA_PARALLEL=2: a comment arriving while the scouts work is logged in order and resolved', async () => {
-  assert.equal(process.env.WOA_PARALLEL, '2');
+test('LRA_PARALLEL=2: a comment arriving while the scouts work is logged in order and resolved', async () => {
+  assert.equal(process.env.LRA_PARALLEL, '2');
   const r = (await post('/api/runs', { task: 'Lane test', mock: true, maxRounds: 2 })).json();
   let n = 0;
   const unsub = store.subscribe(r.id, (ev) => {
@@ -797,8 +797,8 @@ test('a skeptic reply with a stray comma still counts every entry, and a cut-off
     });
   });
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
-  const prevUrl = process.env.WOA_LLM_URL;
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+  const prevUrl = process.env.LRA_LLM_URL;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
   try {
     const notes = ['n001', 'n002', 'n003'].map((noteId) => ({ noteId, title: 'T ' + noteId, url: `https://x.example/${noteId}`, by: 'a', round: 1, lens: 'economics', sourceType: 'primary', published: null, verdict: null, reason: null, body: 'B' }));
     const ctx = { task: 't', round: 1, checkpoint() {}, status() {}, usage() {}, notes: () => notes, human: () => ({ facts: [], assumptions: [], instructionsFor: () => [] }) } as unknown as Ctx;
@@ -810,7 +810,7 @@ test('a skeptic reply with a stray comma still counts every entry, and a cut-off
     assert.equal(asked, 3, 'the cut-off reply was followed by one more request');
     assert.deepEqual(second.map((r) => [r.noteId, r.onTopic]), [['n001', false], ['n002', false], ['n003', false]]);
   } finally {
-    if (prevUrl === undefined) delete process.env.WOA_LLM_URL; else process.env.WOA_LLM_URL = prevUrl;
+    if (prevUrl === undefined) delete process.env.LRA_LLM_URL; else process.env.LRA_LLM_URL = prevUrl;
     fake.closeAllConnections();
     fake.close();
   }

@@ -7,13 +7,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-svc-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_MOCK_SPEED = '1';
-process.env.WOA_MANAGED = '1';
-process.env.WOA_SEARXNG_URL = 'http://127.0.0.1:9';
-delete process.env.WOA_MODEL;
-delete process.env.WOA_MOCK;
-delete process.env.WOA_SEARCH;
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_MOCK_SPEED = '1';
+process.env.LRA_MANAGED = '1';
+process.env.LRA_SEARXNG_URL = 'http://127.0.0.1:9';
+delete process.env.LRA_MODEL;
+delete process.env.LRA_MOCK;
+delete process.env.LRA_SEARCH;
 
 const lms = await import('../src/engine/lms.ts');
 const svc = await import('../src/engine/services.ts');
@@ -38,7 +38,7 @@ const MODELS = [{ type: 'llm', modelKey: 'qwen-x', displayName: 'Qwen X', sizeBy
 
 before(async () => {
   await new Promise<void>((r) => llm.listen(0, '127.0.0.1', r));
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(llm.address() as { port: number }).port}/v1`;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(llm.address() as { port: number }).port}/v1`;
 });
 after(() => {
   lms.setLmsRunner();
@@ -55,19 +55,19 @@ beforeEach(() => {
   lmsMissing = false;
   lmsServerStartFails = false;
   container = 'running';
-  delete process.env.WOA_MODEL;
+  delete process.env.LRA_MODEL;
   lms.resetModelState();
   svc.resetServices();
   svc.setServicesPollMs(5);
   svc.setSearchProbe(async () => true);
   svc.setAppOpener(async () => false);
   svc.setDockerWaitMs(200);
-  delete process.env.WOA_SEARCH;
+  delete process.env.LRA_SEARCH;
   svc.setDockerRunner(async (args) => {
     log.push('docker ' + args.join(' '));
     if (container === 'no-docker') throw Object.assign(new Error('spawn docker ENOENT'), { code: 'ENOENT' });
     if (container === 'daemon-down') throw Object.assign(new Error('x'), { stderr: 'Cannot connect to the Docker daemon at unix:///var/run/docker.sock' });
-    if (container === 'missing') throw Object.assign(new Error('x'), { stderr: 'Error: No such object: woa-searxng' });
+    if (container === 'missing') throw Object.assign(new Error('x'), { stderr: 'Error: No such object: lra-searxng' });
     if (args[0] === 'inspect') return { stdout: container === 'running' ? 'true\n' : 'false\n', stderr: '' };
     if (args[0] === 'start') {
       container = 'running';
@@ -110,9 +110,9 @@ const sequence = () => log.filter((l) => !/^lms (ps|ls)/.test(l) && !l.startsWit
 
 test('start sequence: container, then LM Studio server, then the model (32768 ctx, gpu max)', async () => {
   container = 'stopped';
-  process.env.WOA_MODEL = 'qwen-x';
+  process.env.LRA_MODEL = 'qwen-x';
   await svc.startServices();
-  assert.deepEqual(sequence(), ['docker start woa-searxng', 'lms server start', 'lms load qwen-x --context-length 32768 --gpu max --parallel 4 -y']);
+  assert.deepEqual(sequence(), ['docker start lra-searxng', 'lms server start', 'lms load qwen-x --context-length 32768 --gpu max --parallel 4 -y']);
   const s = svc.servicesSnapshot();
   assert.equal(s.phase, 'ready');
   assert.equal(s.search.provider, 'searxng');
@@ -131,13 +131,13 @@ test('soft failures: no docker, daemon down, missing container fall back to Duck
     lms.resetModelState();
     svc.resetServices();
     container = c;
-    process.env.WOA_MODEL = 'qwen-x';
+    process.env.LRA_MODEL = 'qwen-x';
     await svc.startServices();
     const s = svc.servicesSnapshot();
     assert.equal(s.search.provider, 'ddg', c);
     assert.equal(s.search.state, 'unavailable', c);
     assert.match(s.search.detail, /DuckDuckGo/, c);
-    assert.ok(!log.some((l) => l === 'docker start woa-searxng' || l === 'docker stop woa-searxng'), c);
+    assert.ok(!log.some((l) => l === 'docker start lra-searxng' || l === 'docker stop lra-searxng'), c);
     assert.equal(s.model.state, 'ready', c);
     assert.equal(svc.searchProvider(), 'ddg');
   }
@@ -167,8 +167,8 @@ test('daemon down: tries OrbStack once, waits, then continues with the container
   assert.match(svc.servicesSnapshot().search.detail, /Docker is not running/);
 });
 
-test('WOA_SEARCH=ddg never touches Docker', async () => {
-  process.env.WOA_SEARCH = 'ddg';
+test('LRA_SEARCH=ddg never touches Docker', async () => {
+  process.env.LRA_SEARCH = 'ddg';
   await svc.startServices();
   assert.ok(!log.some((l) => l.startsWith('docker')));
   assert.equal(svc.servicesSnapshot().search.provider, 'ddg');
@@ -177,7 +177,7 @@ test('WOA_SEARCH=ddg never touches Docker', async () => {
 
 test('lms missing: model unavailable with a reason, search unaffected', async () => {
   lmsMissing = true;
-  process.env.WOA_MODEL = 'qwen-x';
+  process.env.LRA_MODEL = 'qwen-x';
   await svc.startServices();
   const s = svc.servicesSnapshot();
   assert.equal(s.model.state, 'unavailable');
@@ -198,7 +198,7 @@ test('lms server start failure is soft', async () => {
   assert.equal(s.phase, 'ready');
 });
 
-test('no WOA_MODEL: nothing is loaded for the user; an already loaded model is reported ready', async () => {
+test('no LRA_MODEL: nothing is loaded for the user; an already loaded model is reported ready', async () => {
   await svc.startServices();
   assert.ok(!log.some((l) => l.startsWith('lms load')));
   assert.equal(svc.servicesSnapshot().model.state, 'off');
@@ -213,12 +213,12 @@ test('only stop what we started: everything pre-existing is left alone', async (
   container = 'running';
   llmUp = true;
   loaded = ['qwen-x'];
-  process.env.WOA_MODEL = 'qwen-x';
+  process.env.LRA_MODEL = 'qwen-x';
   await svc.startServices();
   const s = svc.servicesSnapshot();
   assert.deepEqual([s.search.startedByUs, s.lmStudio.startedByUs, s.model.startedByUs], [false, false, false]);
   await svc.stopServices();
-  assert.ok(!log.some((l) => l === 'docker stop woa-searxng' || l.startsWith('lms unload') || l === 'lms server stop'), log.join('\n'));
+  assert.ok(!log.some((l) => l === 'docker stop lra-searxng' || l.startsWith('lms unload') || l === 'lms server stop'), log.join('\n'));
   assert.deepEqual(loaded, ['qwen-x']);
   assert.equal(container, 'running');
   assert.equal(svc.searchProvider(), 'ddg'); // back to the safe default
@@ -226,17 +226,17 @@ test('only stop what we started: everything pre-existing is left alone', async (
 
 test('stop undoes our own work in order: unload our model, stop our server, stop our container', async () => {
   container = 'stopped';
-  process.env.WOA_MODEL = 'qwen-x';
+  process.env.LRA_MODEL = 'qwen-x';
   await svc.startServices();
   log.length = 0;
   await svc.stopServices();
-  assert.deepEqual(log, ['lms unload qwen-x', 'lms server stop', 'docker stop woa-searxng']);
+  assert.deepEqual(log, ['lms unload qwen-x', 'lms server stop', 'docker stop lra-searxng']);
   assert.equal(svc.servicesSnapshot().phase, 'stopped');
 });
 
 test('a server we started but a model that was already loaded: server stops, model stays', async () => {
   loaded = ['qwen-x'];
-  process.env.WOA_MODEL = 'qwen-x';
+  process.env.LRA_MODEL = 'qwen-x';
   await svc.startServices(); // lms server start only
   log.length = 0;
   await svc.stopServices();
@@ -244,16 +244,16 @@ test('a server we started but a model that was already loaded: server stops, mod
   assert.deepEqual(loaded, ['qwen-x']);
 });
 
-test('provider switch: runtime choice wins over WOA_SEARCH and can be released', () => {
+test('provider switch: runtime choice wins over LRA_SEARCH and can be released', () => {
   svc.resetServices();
   assert.equal(svc.searchProvider(), 'ddg');
-  process.env.WOA_SEARCH = 'searxng';
+  process.env.LRA_SEARCH = 'searxng';
   assert.equal(svc.searchProvider(), 'searxng');
   svc.setSearchProvider('ddg');
   assert.equal(svc.searchProvider(), 'ddg');
   svc.setSearchProvider(null);
   assert.equal(svc.searchProvider(), 'searxng');
-  delete process.env.WOA_SEARCH;
+  delete process.env.LRA_SEARCH;
 });
 
 test('search never gets switched before the container answers; falls back when it does not', async () => {
@@ -296,7 +296,7 @@ const call = async (path: string, init?: RequestInit) => {
 };
 
 test('GET /api/services exposes the state; wrong method is 405', async () => {
-  process.env.WOA_MODEL = 'qwen-x';
+  process.env.LRA_MODEL = 'qwen-x';
   container = 'stopped';
   await svc.startServices();
   const r = await call('/api/services');
@@ -320,7 +320,7 @@ test('/api/shutdown: GET is 405, foreign Origin is 403, nothing is stopped by ei
   assert.equal((await call('/api/shutdown', { method: 'POST', headers: { 'sec-fetch-site': 'cross-site' } })).status, 403);
   await new Promise((r) => setTimeout(r, 50));
   assert.equal(exited, 0);
-  assert.ok(!log.some((l) => l.startsWith('lms unload') || l === 'docker stop woa-searxng'));
+  assert.ok(!log.some((l) => l.startsWith('lms unload') || l === 'docker stop lra-searxng'));
 });
 
 test('/api/shutdown stops the active run, undoes our services, then exits', async () => {
@@ -330,7 +330,7 @@ test('/api/shutdown stops the active run, undoes our services, then exits', asyn
   container = 'stopped';
   loaded = [];
   llmUp = false;
-  process.env.WOA_MODEL = 'qwen-x';
+  process.env.LRA_MODEL = 'qwen-x';
   await svc.startServices();
   const run = await call('/api/runs', { method: 'POST', body: JSON.stringify({ task: 'x', mock: true, maxRounds: 3 }) });
   assert.equal(run.status, 201);
@@ -344,7 +344,7 @@ test('/api/shutdown stops the active run, undoes our services, then exits', asyn
   const fin = (await call('/api/runs/' + id)).json();
   assert.equal(fin.status, 'finished');
   assert.equal(fin.reason, 'stopped');
-  assert.deepEqual(log, ['lms unload qwen-x', 'lms server stop', 'docker stop woa-searxng']);
+  assert.deepEqual(log, ['lms unload qwen-x', 'lms server stop', 'docker stop lra-searxng']);
   // a second call does not repeat anything
   await call('/api/shutdown', { method: 'POST' });
   await new Promise((x) => setTimeout(x, 50));
@@ -353,38 +353,38 @@ test('/api/shutdown stops the active run, undoes our services, then exits', asyn
 
 test('/api/shutdown without a managed session is refused', async () => {
   srv.resetShutdown();
-  process.env.WOA_MANAGED = '0';
+  process.env.LRA_MANAGED = '0';
   try {
     assert.equal((await call('/api/shutdown', { method: 'POST' })).status, 409);
   } finally {
-    process.env.WOA_MANAGED = '1';
+    process.env.LRA_MANAGED = '1';
   }
 });
 
-// ---- woa.config parser ----
+// ---- lra.config parser ----
 test('parseConfig: KEY=VALUE lines only, comments, quotes, export, junk ignored', () => {
   const t = [
     '# comment',
     '',
-    'WOA_MODEL=qwen3.6-35b-a3b',
-    '  WOA_SEARCH = searxng  # trailing',
-    'export WOA_SEARXNG_URL="http://127.0.0.1:8899"',
-    "WOA_LLM_URL='http://x/v1'",
+    'LRA_MODEL=qwen3.6-35b-a3b',
+    '  LRA_SEARCH = searxng  # trailing',
+    'export LRA_SEARXNG_URL="http://127.0.0.1:8899"',
+    "LRA_LLM_URL='http://x/v1'",
     'lowercase=ignored',
     'NOT A LINE',
     'BAD=$(touch /tmp/pwned)',
     '',
   ].join('\r\n');
   const p = parseConfig(t);
-  assert.equal(p.WOA_MODEL, 'qwen3.6-35b-a3b');
-  assert.equal(p.WOA_SEARCH, 'searxng');
-  assert.equal(p.WOA_SEARXNG_URL, 'http://127.0.0.1:8899');
-  assert.equal(p.WOA_LLM_URL, 'http://x/v1');
+  assert.equal(p.LRA_MODEL, 'qwen3.6-35b-a3b');
+  assert.equal(p.LRA_SEARCH, 'searxng');
+  assert.equal(p.LRA_SEARXNG_URL, 'http://127.0.0.1:8899');
+  assert.equal(p.LRA_LLM_URL, 'http://x/v1');
   assert.equal(p.lowercase, undefined);
   assert.equal(p.BAD, '$(touch /tmp/pwned)'); // kept as inert text, never executed
 });
 
-test('WOA_AGENT_NAMES: overrides display names only, unknown ids ignored, trimmed and capped', () => {
+test('LRA_AGENT_NAMES: overrides display names only, unknown ids ignored, trimmed and capped', () => {
   assert.deepEqual(AGENTS.map((a) => a.name), ['Ada', 'Bruno', 'Sol', 'Edith', 'Nora', 'Jude']);
   assert.deepEqual(namedAgents(AGENTS, undefined), AGENTS);
   assert.deepEqual(namedAgents(AGENTS, ''), AGENTS);
@@ -396,19 +396,19 @@ test('WOA_AGENT_NAMES: overrides display names only, unknown ids ignored, trimme
   assert.equal(parseAgentNames('nobody=Ghost').nobody, 'Ghost'); // filtered by namedAgents, not the parser
   assert.equal(AGENTS[0].name, 'Ada'); // the defaults are not mutated
   const f = join(dir, 'names.config');
-  writeFileSync(f, 'WOA_AGENT_NAMES=scout-a=Zed,editor=Eve\n');
+  writeFileSync(f, 'LRA_AGENT_NAMES=scout-a=Zed,editor=Eve\n');
   const env: NodeJS.ProcessEnv = {};
-  assert.deepEqual(loadConfigFile(f, env), ['WOA_AGENT_NAMES']);
-  assert.equal(namedAgents(AGENTS, env.WOA_AGENT_NAMES)[3].name, 'Eve');
+  assert.deepEqual(loadConfigFile(f, env), ['LRA_AGENT_NAMES']);
+  assert.equal(namedAgents(AGENTS, env.LRA_AGENT_NAMES)[3].name, 'Eve');
 });
 
 test('loadConfigFile: allowed keys only, existing env wins, missing file is fine', () => {
-  const f = join(dir, 'woa.config');
-  writeFileSync(f, 'WOA_MODEL=m1\nWOA_SEARCH=searxng\nPATH=/evil\nNODE_OPTIONS=--require x\n');
-  const env: NodeJS.ProcessEnv = { WOA_SEARCH: 'ddg', PATH: '/usr/bin' };
-  assert.deepEqual(loadConfigFile(f, env), ['WOA_MODEL']);
-  assert.equal(env.WOA_MODEL, 'm1');
-  assert.equal(env.WOA_SEARCH, 'ddg');
+  const f = join(dir, 'lra.config');
+  writeFileSync(f, 'LRA_MODEL=m1\nLRA_SEARCH=searxng\nPATH=/evil\nNODE_OPTIONS=--require x\n');
+  const env: NodeJS.ProcessEnv = { LRA_SEARCH: 'ddg', PATH: '/usr/bin' };
+  assert.deepEqual(loadConfigFile(f, env), ['LRA_MODEL']);
+  assert.equal(env.LRA_MODEL, 'm1');
+  assert.equal(env.LRA_SEARCH, 'ddg');
   assert.equal(env.PATH, '/usr/bin');
   assert.equal(env.NODE_OPTIONS, undefined);
   assert.deepEqual(loadConfigFile(join(dir, 'nope'), {}), []);

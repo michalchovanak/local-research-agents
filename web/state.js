@@ -5,7 +5,7 @@
 //   S.log        rounds of steps for the Feed tab. Mutated in place for speed: compare S.log.v, not the reference.
 //   S.activity   { [agentId]: { phase, label, detail, since, totals } } what every agent is doing right now
 //   S.generating     the first agent id currently waiting on the model, or null (kept for older readers)
-//   S.generatingIds  every agent id currently waiting on the model (several at once when WOA_PARALLEL > 1), in team order
+//   S.generatingIds  every agent id currently waiting on the model (several at once when LRA_PARALLEL > 1), in team order
 
 export const DEFAULT_AGENTS = [
   { id: 'scout-a', name: 'Ada', role: 'scout', color: '#5cc8ff' },

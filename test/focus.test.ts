@@ -17,11 +17,11 @@ import type { RunData } from '../src/eval/load.ts';
 import type { Note } from '../src/engine/types.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-focus-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_PARALLEL = '1';
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-process.env.WOA_MODEL = 'fake-model';
-process.env.WOA_EXTRA_SOURCES = 'none';
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_PARALLEL = '1';
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+process.env.LRA_MODEL = 'fake-model';
+process.env.LRA_EXTRA_SOURCES = 'none';
 
 const note = (id: string, lens: string | null, verdict: Note['verdict'] = 'keep', title = id, body = ''): Note => ({
   noteId: id, title, url: '', by: 'scout-a', round: 1, lens, sourceType: 'primary', published: null, verdict, reason: null, body,
@@ -231,7 +231,7 @@ let base = '';
 let server: http.Server;
 before(async () => {
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
   const tools = await import('../src/engine/tools.ts');
   let pages = 0;
   tools.setToolOverrides({
@@ -262,7 +262,7 @@ test('POST /api/runs validates focus: unknown lens or value is a 400, nothing is
 });
 
 test('a mock run with a focus: stored, shown by the API, the plan follows it, the engine never asks for a brief lens later', async () => {
-  process.env.WOA_MOCK_SPEED = '0.01';
+  process.env.LRA_MOCK_SPEED = '0.01';
   const focus = { technology: 'more', economics: 'less', risks: 'less' };
   const created = (await (await postRun({ task: 'Compare local AI tools', mock: true, maxRounds: 2, focus })).json()) as { id: string; focus: unknown };
   assert.deepEqual(created.focus, focus);

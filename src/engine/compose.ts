@@ -319,7 +319,7 @@ async function writeRecommendation(env: ComposeEnv, sections: DocSection[], usab
 export async function buildDraft(env: ComposeEnv, usable: Note[], input: OutlineInput): Promise<Doc> {
   const outline = await getOutline(env, usable, input);
   const byId = new Map(usable.map((n) => [n.noteId, n]));
-  // sections are independent once the outline exists: a small pool writes them concurrently (WOA_PARALLEL; 1 = one by one),
+  // sections are independent once the outline exists: a small pool writes them concurrently (LRA_PARALLEL; 1 = one by one),
   // the result is in outline order whatever finishes first; the recommendation below still comes last
   const sections = await mapPool(
     outline.sections,

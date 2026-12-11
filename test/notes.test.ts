@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-notes-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_PARALLEL = '1'; // this test reads notes by id (n001, n002), which is only fixed when the scouts run one after the other
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-process.env.WOA_MODEL = 'fake-model';
-process.env.WOA_EXTRA_SOURCES = 'none';
-process.env.WOA_PAGES_PER_QUESTION = '8'; // more pages per question than the old cap of 6 notes per scout and round
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_PARALLEL = '1'; // this test reads notes by id (n001, n002), which is only fixed when the scouts run one after the other
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+process.env.LRA_MODEL = 'fake-model';
+process.env.LRA_EXTRA_SOURCES = 'none';
+process.env.LRA_PAGES_PER_QUESTION = '8'; // more pages per question than the old cap of 6 notes per scout and round
 
 interface Msg { role: string; content: string | null }
 const pageReads: string[] = [];
@@ -75,7 +75,7 @@ let base = '';
 let server: http.Server;
 before(async () => {
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
   const tools = await import('../src/engine/tools.ts');
   tools.setToolOverrides({
     fetchPage: async (url) => {

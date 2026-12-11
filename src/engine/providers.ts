@@ -25,10 +25,10 @@ export interface ProviderDef {
 }
 
 export const PROVIDERS: Record<ProviderId, ProviderDef> = {
-  local: { id: 'local', label: 'On this computer', cloud: false, baseEnv: 'WOA_LLM_URL', defaultBase: LMSTUDIO_URL, envKeys: [], keyUrl: '' },
-  openai: { id: 'openai', label: 'OpenAI', cloud: true, baseEnv: 'WOA_OPENAI_URL', defaultBase: 'https://api.openai.com/v1', envKeys: ['OPENAI_API_KEY'], keyUrl: 'https://platform.openai.com/api-keys' },
-  gemini: { id: 'gemini', label: 'Gemini', cloud: true, baseEnv: 'WOA_GEMINI_URL', defaultBase: 'https://generativelanguage.googleapis.com/v1beta/openai', envKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'], keyUrl: 'https://aistudio.google.com/apikey' },
-  anthropic: { id: 'anthropic', label: 'Claude', cloud: true, baseEnv: 'WOA_ANTHROPIC_URL', defaultBase: 'https://api.anthropic.com/v1', envKeys: ['ANTHROPIC_API_KEY'], keyUrl: 'https://console.anthropic.com/settings/keys' },
+  local: { id: 'local', label: 'On this computer', cloud: false, baseEnv: 'LRA_LLM_URL', defaultBase: LMSTUDIO_URL, envKeys: [], keyUrl: '' },
+  openai: { id: 'openai', label: 'OpenAI', cloud: true, baseEnv: 'LRA_OPENAI_URL', defaultBase: 'https://api.openai.com/v1', envKeys: ['OPENAI_API_KEY'], keyUrl: 'https://platform.openai.com/api-keys' },
+  gemini: { id: 'gemini', label: 'Gemini', cloud: true, baseEnv: 'LRA_GEMINI_URL', defaultBase: 'https://generativelanguage.googleapis.com/v1beta/openai', envKeys: ['GEMINI_API_KEY', 'GOOGLE_API_KEY'], keyUrl: 'https://aistudio.google.com/apikey' },
+  anthropic: { id: 'anthropic', label: 'Claude', cloud: true, baseEnv: 'LRA_ANTHROPIC_URL', defaultBase: 'https://api.anthropic.com/v1', envKeys: ['ANTHROPIC_API_KEY'], keyUrl: 'https://console.anthropic.com/settings/keys' },
 };
 export const PROVIDER_IDS = Object.keys(PROVIDERS) as ProviderId[];
 export const isProviderId = (v: unknown): v is ProviderId => typeof v === 'string' && Object.hasOwn(PROVIDERS, v);
@@ -185,7 +185,7 @@ export async function removeKey(id: ProviderId): Promise<void> {
 // ---------------------------------------------------------------- settings (no secrets)
 
 export interface Settings {
-  /** null until the user chooses once; then WOA_PROVIDER decides */
+  /** null until the user chooses once; then LRA_PROVIDER decides */
   provider: ProviderId | null;
   model: string | null;
   /** providers the user has confirmed receive their research */
@@ -194,7 +194,7 @@ export interface Settings {
 
 let memorySettings: Settings | null = null;
 let cachedSettings: Settings | null = null;
-const isolated = (): boolean => !!process.env.NODE_TEST_CONTEXT && !process.env.WOA_KEYS_FILE && !process.env.WOA_KEYSTORE;
+const isolated = (): boolean => !!process.env.NODE_TEST_CONTEXT && !process.env.LRA_KEYS_FILE && !process.env.LRA_KEYSTORE;
 export const settingsFile = (): string => join(configDir(), 'settings.json');
 const EMPTY: Settings = { provider: null, model: null, acknowledged: [] };
 
@@ -242,13 +242,13 @@ export function acknowledge(id: ProviderId): void {
   if (!s.acknowledged.includes(id)) writeSettings({ ...s, acknowledged: [...s.acknowledged, id] });
 }
 
-/** The provider and model used for the next run. Saved choice first, then WOA_PROVIDER / WOA_MODEL, then the local server. */
+/** The provider and model used for the next run. Saved choice first, then LRA_PROVIDER / LRA_MODEL, then the local server. */
 export function getActive(): { provider: ProviderId; model: string | null } {
   const s = readSettings();
-  const envP = (process.env.WOA_PROVIDER ?? '').trim().toLowerCase();
+  const envP = (process.env.LRA_PROVIDER ?? '').trim().toLowerCase();
   const provider: ProviderId = s.provider ?? (isProviderId(envP) ? envP : 'local');
   if (provider === 'local') return { provider, model: null };
-  const model = s.provider === provider && s.model ? s.model : s.provider === null && envP === provider ? (process.env.WOA_MODEL || '').trim() || null : null;
+  const model = s.provider === provider && s.model ? s.model : s.provider === null && envP === provider ? (process.env.LRA_MODEL || '').trim() || null : null;
   return { provider, model };
 }
 

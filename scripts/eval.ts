@@ -60,10 +60,10 @@ function usage(): string {
     '  --json                 print machine-readable JSON instead of the table',
     '  --out <file>           also write the JSON to <file>',
     '  --report-file <name>   score another report file of the run (for example report.recomposed.md)',
-    '  --runs-dir <dir>       read runs from <dir> (default: WOA_RUNS_DIR or ./runs)',
+    '  --runs-dir <dir>       read runs from <dir> (default: LRA_RUNS_DIR or ./runs)',
     `  --judge                add the model-based citation precision check (off by default; calls a model)`,
     `  --sample <n>           cited sentences to judge (default ${DEFAULT_SAMPLE}); --seed <n> makes the sample reproducible (default ${DEFAULT_SEED})`,
-    '  --judge-model <id>     model that judges (default: WOA_MODEL)',
+    '  --judge-model <id>     model that judges (default: LRA_MODEL)',
     '  --judge-provider <id>  local, openai, gemini or anthropic (default: the provider chosen in the app)',
     `  run: --task <id> one task only; --rounds <n> (default ${DEFAULT_ROUNDS}); --minutes <n> (default ${DEFAULT_MINUTES}); --mock uses the mock provider; --allow-cloud lets a run use the cloud provider chosen in the app`,
     '',
@@ -147,7 +147,7 @@ async function cmdRun(a: Args): Promise<void> {
 
 async function main(): Promise<void> {
   const a = parseArgs(process.argv.slice(2));
-  loadConfigFile(process.env.WOA_CONFIG || resolve(dirname(fileURLToPath(import.meta.url)), '..', 'woa.config'));
+  loadConfigFile(process.env.LRA_CONFIG || resolve(dirname(fileURLToPath(import.meta.url)), '..', 'lra.config'));
   if (a.flags.has('help') || !a.cmd || a.cmd === 'help') {
     console.log(usage());
     return;

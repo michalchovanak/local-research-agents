@@ -438,9 +438,9 @@ test('judgeCitations: nothing to judge gives null shares; the sample size is hon
 });
 
 test('chooseJudge: explicit model, missing model, unknown provider, same-model warning', () => {
-  const keep = { m: process.env.WOA_MODEL, p: process.env.WOA_PROVIDER };
-  delete process.env.WOA_MODEL;
-  delete process.env.WOA_PROVIDER;
+  const keep = { m: process.env.LRA_MODEL, p: process.env.LRA_PROVIDER };
+  delete process.env.LRA_MODEL;
+  delete process.env.LRA_PROVIDER;
   try {
     const run = { model: 'model-a', provider: 'local', mock: false };
     assert.throws(() => chooseJudge(run, {}), /no judge model/);
@@ -451,13 +451,13 @@ test('chooseJudge: explicit model, missing model, unknown provider, same-model w
     assert.deepEqual(chooseJudge(run, { model: 'other-model' }).warnings, []);
     assert.deepEqual(chooseJudge({ ...run, provider: 'openai' }, { model: 'model-a' }).warnings, [], 'same id on another provider is a different model');
     assert.deepEqual(chooseJudge({ model: 'mock', mock: true }, { model: 'mock' }).warnings, []);
-    process.env.WOA_MODEL = 'from-env';
+    process.env.LRA_MODEL = 'from-env';
     assert.equal(chooseJudge(run, {}).model, 'from-env');
   } finally {
-    if (keep.m === undefined) delete process.env.WOA_MODEL;
-    else process.env.WOA_MODEL = keep.m;
-    if (keep.p === undefined) delete process.env.WOA_PROVIDER;
-    else process.env.WOA_PROVIDER = keep.p;
+    if (keep.m === undefined) delete process.env.LRA_MODEL;
+    else process.env.LRA_MODEL = keep.m;
+    if (keep.p === undefined) delete process.env.LRA_PROVIDER;
+    else process.env.LRA_PROVIDER = keep.p;
   }
 });
 
@@ -518,7 +518,7 @@ test('cli: score --json on a fixture run, --out, errors, tasks', () => {
     assert.match(bad.stderr, /not a run id/);
     assert.equal(spawnSync(process.execPath, ['scripts/eval.ts', 'score', '--runs-dir', root], { encoding: 'utf8' }).status, 1);
     assert.equal(spawnSync(process.execPath, ['scripts/eval.ts', 'score', 'x', '--bogus'], { encoding: 'utf8' }).status, 1);
-    const judgeNoModel = spawnSync(process.execPath, ['scripts/eval.ts', 'score', '20260101-000000-abcd', '--runs-dir', root, '--judge'], { encoding: 'utf8', env: { ...process.env, WOA_MODEL: '', WOA_PROVIDER: '', WOA_CONFIG: join(root, 'none') } });
+    const judgeNoModel = spawnSync(process.execPath, ['scripts/eval.ts', 'score', '20260101-000000-abcd', '--runs-dir', root, '--judge'], { encoding: 'utf8', env: { ...process.env, LRA_MODEL: '', LRA_PROVIDER: '', LRA_CONFIG: join(root, 'none') } });
     assert.equal(judgeNoModel.status, 1);
     assert.match(judgeNoModel.stderr, /no judge model/);
   });
@@ -554,11 +554,11 @@ test('loadTasks rejects a broken file', () => {
 
 test('run on the mock provider: starts the task through the engine, scores it, writes the results file', async () => {
   const root = mkdtempSync(join(tmpdir(), 'woa-eval-run-'));
-  const prev = { dir: process.env.WOA_RUNS_DIR, speed: process.env.WOA_MOCK_SPEED, mock: process.env.WOA_MOCK };
-  process.env.WOA_RUNS_DIR = join(root, 'runs');
-  process.env.WOA_MOCK_SPEED = '0.001';
-  delete process.env.WOA_MOCK;
-  mkdirSync(process.env.WOA_RUNS_DIR, { recursive: true });
+  const prev = { dir: process.env.LRA_RUNS_DIR, speed: process.env.LRA_MOCK_SPEED, mock: process.env.LRA_MOCK };
+  process.env.LRA_RUNS_DIR = join(root, 'runs');
+  process.env.LRA_MOCK_SPEED = '0.001';
+  delete process.env.LRA_MOCK;
+  mkdirSync(process.env.LRA_RUNS_DIR, { recursive: true });
   try {
     const tasks = loadTasks().slice(0, 2);
     const lines: string[] = [];
@@ -571,7 +571,7 @@ test('run on the mock provider: starts the task through the engine, scores it, w
     for (const [i, r] of saved.results.entries()) {
       assert.equal(r.taskId, tasks[i].id);
       assert.match(r.runId, /^\d{8}-\d{6}-[0-9a-f]{4}$/);
-      assert.ok(existsSync(join(process.env.WOA_RUNS_DIR, r.runId, 'run.json')), 'the run is in the (temp) runs folder');
+      assert.ok(existsSync(join(process.env.LRA_RUNS_DIR, r.runId, 'run.json')), 'the run is in the (temp) runs folder');
       assert.ok(['done', 'max_rounds'].includes(r.outcome), r.outcome);
       assert.equal(r.score.runId, r.runId);
       assert.equal(r.score.task, tasks[i].task);
@@ -584,7 +584,7 @@ test('run on the mock provider: starts the task through the engine, scores it, w
     assert.ok(lines.some((l) => /task compare-tools: starting/.test(l)));
     assert.deepEqual(readdirSync(join(root, 'runs')).length, 2);
   } finally {
-    for (const [k, v] of [['WOA_RUNS_DIR', prev.dir], ['WOA_MOCK_SPEED', prev.speed], ['WOA_MOCK', prev.mock]] as const) {
+    for (const [k, v] of [['LRA_RUNS_DIR', prev.dir], ['LRA_MOCK_SPEED', prev.speed], ['LRA_MOCK', prev.mock]] as const) {
       if (v === undefined) delete process.env[k];
       else process.env[k] = v;
     }

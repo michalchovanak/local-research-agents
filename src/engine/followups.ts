@@ -1,5 +1,5 @@
 // Follow-up questions that build on answers: after a scout has finished its assigned questions of a round, ONE model call looks
-// at the notes it saved and proposes up to WOA_FOLLOWUPS questions that those notes raise. This module holds everything that is
+// at the notes it saved and proposes up to LRA_FOLLOWUPS questions that those notes raise. This module holds everything that is
 // not the model: the setting, the budget rule, the validation, the deterministic duplicate check and the orchestration.
 // The research of a follow-up goes through the same scout path as every other question (Provider.scout).
 
@@ -7,7 +7,7 @@ import { RunAbort } from './abort.ts';
 import { looksUnanswerable } from './lenses.ts';
 import type { Ctx, FollowupInput, Note, Provider, Question, RawFollowup } from './types.ts';
 
-/** follow-up questions per scout and round at most (setting WOA_FOLLOWUPS, 0 = off) */
+/** follow-up questions per scout and round at most (setting LRA_FOLLOWUPS, 0 = off) */
 export const DEFAULT_FOLLOWUPS = 2;
 export const MAX_FOLLOWUPS = 2;
 /** no follow-ups when less than this share of the run's time budget is left (a follow-up costs a model call plus a harvest) */
@@ -25,9 +25,9 @@ export const DUPLICATE_OVERLAP = 0.6;
 /** a question that keeps fewer content words than this carries nothing of its own */
 export const MIN_CONTENT_WORDS = 2;
 
-/** WOA_FOLLOWUPS (env, or woa.config in managed mode): 0 to 2, default 2, read on every call. */
+/** LRA_FOLLOWUPS (env, or lra.config in managed mode): 0 to 2, default 2, read on every call. */
 export function followupLimit(env: Record<string, string | undefined> = process.env): number {
-  const raw = env.WOA_FOLLOWUPS;
+  const raw = env.LRA_FOLLOWUPS;
   if (raw === undefined || raw.trim() === '') return DEFAULT_FOLLOWUPS;
   const n = Math.floor(Number(raw));
   return Number.isFinite(n) ? Math.min(MAX_FOLLOWUPS, Math.max(0, n)) : DEFAULT_FOLLOWUPS;

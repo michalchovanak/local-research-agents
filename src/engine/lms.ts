@@ -46,7 +46,7 @@ export class LmsError extends Error {
 }
 
 export function lmsBin(): string {
-  if (process.env.WOA_LMS_BIN) return process.env.WOA_LMS_BIN;
+  if (process.env.LRA_LMS_BIN) return process.env.LRA_LMS_BIN;
   const home = join(homedir(), '.lmstudio', 'bin', 'lms');
   return existsSync(home) ? home : 'lms';
 }
@@ -141,8 +141,8 @@ const NOT_CHAT = /(embed|rerank|whisper|tts|bge-|nomic)/i;
 /**
  * A connected server (Ollama, llama.cpp, Splash, any address): the state is what GET {base}/models says, nothing else
  * (`lms` is never called). Splash serves one model: `loaded` is what it reports, `selected` the first of them, `available`
- * stays empty. The others may list many: `available` is the list, `selected` is the saved choice (WOA_LOCAL_MODEL, then
- * WOA_MODEL) when the server lists it, else the only model there is, else nothing until the person picks one.
+ * stays empty. The others may list many: `available` is the list, `selected` is the saved choice (LRA_LOCAL_MODEL, then
+ * LRA_MODEL) when the server lists it, else the only model there is, else nothing until the person picks one.
  */
 async function getConnectedState(server: LocalServer): Promise<ModelState> {
   const probe = await probeModels(1500);
@@ -153,7 +153,7 @@ async function getConnectedState(server: LocalServer): Promise<ModelState> {
   }
   // not a list of models: only keeps the obvious non-chat ones (embeddings, rerankers, speech) out of the picker
   const chatModels = probe.models.filter((m) => !NOT_CHAT.test(m));
-  const saved = [process.env.WOA_LOCAL_MODEL, process.env.WOA_MODEL].map((v) => (v ?? '').trim()).find((v) => v && probe.models.includes(v)); // an explicit choice is never filtered
+  const saved = [process.env.LRA_LOCAL_MODEL, process.env.LRA_MODEL].map((v) => (v ?? '').trim()).find((v) => v && probe.models.includes(v)); // an explicit choice is never filtered
   const selected = saved ?? (chatModels.length === 1 ? chatModels[0] : null);
   return { ...base, selected, loaded: selected ? [{ key: selected, sizeBytes: 0 }] : [], available: chatModels.map((key) => ({ key, name: key, sizeBytes: 0 })) };
 }
@@ -200,7 +200,7 @@ export async function getModelState(): Promise<ModelState> {
   state.serverRunning = (await probe).reachable;
   const stillLoaded = (k: string) => !state.lmsAvailable || state.loaded.some((m) => m.key === k);
   if (lastLoaded && stillLoaded(lastLoaded)) state.selected = lastLoaded;
-  else if (process.env.WOA_MODEL) state.selected = process.env.WOA_MODEL;
+  else if (process.env.LRA_MODEL) state.selected = process.env.LRA_MODEL;
   else if (state.loaded.length === 1) state.selected = state.loaded[0].key;
   return state;
 }
@@ -216,7 +216,7 @@ export async function loadModel(model: unknown, contextLength: unknown): Promise
   try {
     const before = await getModelState();
     busy = true; // getModelState reads the flag; it stays set
-    if (!before.lmsAvailable) throw new LmsError(501, 'LM Studio CLI (lms) not found. Set WOA_LMS_BIN.');
+    if (!before.lmsAvailable) throw new LmsError(501, 'LM Studio CLI (lms) not found. Set LRA_LMS_BIN.');
     const key = typeof model === 'string' ? model.trim() : '';
     if (!key || !before.available.some((m) => m.key === key)) throw new LmsError(400, 'model is not one of the available models');
     const n = typeof contextLength === 'number' && Number.isFinite(contextLength) ? contextLength : 32768;
@@ -224,7 +224,7 @@ export async function loadModel(model: unknown, contextLength: unknown): Promise
     try {
       await runner(['load', key, '--context-length', String(ctxLen), '--gpu', 'max', '--parallel', String(Math.max(4, parallelism())), '-y'], 5 * 60_000);
     } catch (e) {
-      if (isMissing(e)) throw new LmsError(501, 'LM Studio CLI (lms) not found. Set WOA_LMS_BIN.');
+      if (isMissing(e)) throw new LmsError(501, 'LM Studio CLI (lms) not found. Set LRA_LMS_BIN.');
       throw new LmsError(502, `lms load failed: ${shortError(e)}`);
     }
     lastLoaded = key;
@@ -250,11 +250,11 @@ export async function unloadModels(): Promise<ModelState> {
   try {
     const before = await getModelState();
     busy = true;
-    if (!before.lmsAvailable) throw new LmsError(501, 'LM Studio CLI (lms) not found. Set WOA_LMS_BIN.');
+    if (!before.lmsAvailable) throw new LmsError(501, 'LM Studio CLI (lms) not found. Set LRA_LMS_BIN.');
     try {
       await runner(['unload', '--all'], 2 * 60_000);
     } catch (e) {
-      if (isMissing(e)) throw new LmsError(501, 'LM Studio CLI (lms) not found. Set WOA_LMS_BIN.');
+      if (isMissing(e)) throw new LmsError(501, 'LM Studio CLI (lms) not found. Set LRA_LMS_BIN.');
       throw new LmsError(502, `lms unload failed: ${shortError(e)}`);
     }
     lastLoaded = null;

@@ -193,15 +193,15 @@ export interface JudgeChoice {
 
 /**
  * The judge model: the `--judge-model` / `--judge-provider` flags, else the saved or environment choice of the app
- * (provider from the settings, model from WOA_MODEL). Throws when no model can be named. Warns when it is the model that
+ * (provider from the settings, model from LRA_MODEL). Throws when no model can be named. Warns when it is the model that
  * produced the run, because a model grading its own work is not independent.
  */
 export function chooseJudge(run: { model?: string; provider?: string; mock?: boolean }, o: { model?: string; provider?: string }): JudgeChoice {
   const active = getActive();
   const provider = o.provider ?? active.provider;
   if (!isProviderId(provider)) throw new Error(`unknown judge provider: ${provider}`);
-  const model = (o.model ?? (active.provider === provider ? active.model : null) ?? (process.env.WOA_MODEL || '').trim()) || '';
-  if (!model) throw new Error('no judge model: pass --judge-model <id> (and --judge-provider <id> for a cloud provider), or set WOA_MODEL');
+  const model = (o.model ?? (active.provider === provider ? active.model : null) ?? (process.env.LRA_MODEL || '').trim()) || '';
+  if (!model) throw new Error('no judge model: pass --judge-model <id> (and --judge-provider <id> for a cloud provider), or set LRA_MODEL');
   const warnings: string[] = [];
   const runProvider = run.provider ?? 'local';
   if (!run.mock && run.model && run.model === model && runProvider === provider) {

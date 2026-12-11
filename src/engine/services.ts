@@ -1,4 +1,4 @@
-// Companion services of a managed session (WOA_MANAGED=1): the SearXNG container and LM Studio.
+// Companion services of a managed session (LRA_MANAGED=1): the SearXNG container and LM Studio.
 // Start brings them up in the background, stop undoes ONLY what this session started.
 // Every external command is execFile with a fixed argument array (no shell). Failures are soft:
 // they are reported in the state and the engine falls back (DuckDuckGo search). See docs/PROTOCOL.md.
@@ -39,21 +39,21 @@ export interface ServicesSnapshot {
   search: { state: ServiceState; provider: Provider; container: string; url: string; detail: string; startedByUs: boolean };
 }
 
-export const isManaged = (): boolean => process.env.WOA_MANAGED === '1';
-export const containerName = (): string => process.env.WOA_SEARXNG_CONTAINER || 'woa-searxng';
-export const searxngUrl = (): string => process.env.WOA_SEARXNG_URL || 'http://localhost:8080';
+export const isManaged = (): boolean => process.env.LRA_MANAGED === '1';
+export const containerName = (): string => process.env.LRA_SEARXNG_CONTAINER || 'lra-searxng';
+export const searxngUrl = (): string => process.env.LRA_SEARXNG_URL || 'http://localhost:8080';
 const CONTAINER_RE = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$/;
 const MODEL_KEY_RE = /^[A-Za-z0-9][A-Za-z0-9_.:@/-]{0,200}$/;
 const CTX_LEN = 32768;
 
 // ---- runtime search provider (tools.ts asks here) ----
 let providerOverride: Provider | null = null;
-/** The search provider in effect: the runtime choice if one was made, else WOA_SEARCH. */
+/** The search provider in effect: the runtime choice if one was made, else LRA_SEARCH. */
 export function searchProvider(): Provider {
   if (providerOverride) return providerOverride;
-  return (process.env.WOA_SEARCH || 'ddg').toLowerCase() === 'searxng' ? 'searxng' : 'ddg';
+  return (process.env.LRA_SEARCH || 'ddg').toLowerCase() === 'searxng' ? 'searxng' : 'ddg';
 }
-/** Switch the provider at runtime; null returns control to WOA_SEARCH. */
+/** Switch the provider at runtime; null returns control to LRA_SEARCH. */
 export function setSearchProvider(p: Provider | null): void {
   providerOverride = p;
 }
@@ -61,7 +61,7 @@ export function setSearchProvider(p: Provider | null): void {
 // ---- injectable runners ----
 const defaultDocker: DockerRunner = (args, timeoutMs) =>
   new Promise((resolve, reject) => {
-    execFile(process.env.WOA_DOCKER_BIN || 'docker', args, { timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile(process.env.LRA_DOCKER_BIN || 'docker', args, { timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (err, stdout, stderr) => {
       if (err) {
         const e = err as NodeJS.ErrnoException & { killed?: boolean };
         reject(Object.assign(new Error(e.killed ? 'docker timed out' : e.message), { code: e.code, stdout: String(stdout), stderr: String(stderr) }));
@@ -176,8 +176,8 @@ function searchFallback(detail: string, state: ServiceState = 'unavailable'): vo
 async function startSearch(): Promise<void> {
   st.search = { ...st.search, state: 'starting', detail: 'checking the search container' };
   setSearchProvider('ddg');
-  if ((process.env.WOA_SEARCH || '').toLowerCase() === 'ddg') {
-    st.search = { ...st.search, state: 'off', provider: 'ddg', detail: 'DuckDuckGo chosen (WOA_SEARCH=ddg)' };
+  if ((process.env.LRA_SEARCH || '').toLowerCase() === 'ddg') {
+    st.search = { ...st.search, state: 'off', provider: 'ddg', detail: 'DuckDuckGo chosen (LRA_SEARCH=ddg)' };
     return;
   }
   let s = await containerStatus();
@@ -260,7 +260,7 @@ async function startModel(): Promise<void> {
     return;
   }
 
-  const want = (process.env.WOA_MODEL || '').trim();
+  const want = (process.env.LRA_MODEL || '').trim();
   const now = await getModelState();
   if (want && MODEL_KEY_RE.test(want)) {
     st.model = { ...st.model, key: want };

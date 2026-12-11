@@ -21,9 +21,9 @@ function snapshot(dir: string): Record<string, string> {
 
 test('recompose (mock provider): writes report.recomposed.md from existing notes, leaves every other file untouched', async () => {
   const root = mkdtempSync(join(tmpdir(), 'woa-recompose-'));
-  const prev = { dir: process.env.WOA_RUNS_DIR, speed: process.env.WOA_MOCK_SPEED };
-  process.env.WOA_RUNS_DIR = root;
-  process.env.WOA_MOCK_SPEED = '0.001';
+  const prev = { dir: process.env.LRA_RUNS_DIR, speed: process.env.LRA_MOCK_SPEED };
+  process.env.LRA_RUNS_DIR = root;
+  process.env.LRA_MOCK_SPEED = '0.001';
   try {
     const id = '20260101-000000-abcd';
     const dir = join(root, id);
@@ -45,10 +45,10 @@ test('recompose (mock provider): writes report.recomposed.md from existing notes
     await assert.rejects(recompose('not-a-run', { mock: true }), /not a run id/);
     await assert.rejects(recompose('20260101-000000-ffff', { mock: true }), /run not found/);
   } finally {
-    if (prev.dir === undefined) delete process.env.WOA_RUNS_DIR;
-    else process.env.WOA_RUNS_DIR = prev.dir;
-    if (prev.speed === undefined) delete process.env.WOA_MOCK_SPEED;
-    else process.env.WOA_MOCK_SPEED = prev.speed;
+    if (prev.dir === undefined) delete process.env.LRA_RUNS_DIR;
+    else process.env.LRA_RUNS_DIR = prev.dir;
+    if (prev.speed === undefined) delete process.env.LRA_MOCK_SPEED;
+    else process.env.LRA_MOCK_SPEED = prev.speed;
     rmSync(root, { recursive: true, force: true });
   }
 });

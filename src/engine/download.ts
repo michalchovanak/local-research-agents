@@ -125,7 +125,7 @@ export function startDownload(id: unknown): DownloadStatus {
 function fail(e: unknown): DownloadStatus {
   status.state = 'failed';
   status.endedAt = Date.now();
-  status.error = isLmsMissing(e) ? 'LM Studio CLI (lms) not found. Set WOA_LMS_BIN.' : String((e as Error)?.message ?? 'lms get failed').slice(0, 200);
+  status.error = isLmsMissing(e) ? 'LM Studio CLI (lms) not found. Set LRA_LMS_BIN.' : String((e as Error)?.message ?? 'lms get failed').slice(0, 200);
   return downloadStatus();
 }
 

@@ -192,14 +192,14 @@ function noteFor(key, st) {
 
 // ---------- saving ----------
 
-const LOCAL_KEYS = ['WOA_LOCAL_SERVER', 'WOA_LLM_URL', 'WOA_LOCAL_MODEL'];
+const LOCAL_KEYS = ['LRA_LOCAL_SERVER', 'LRA_LLM_URL', 'LRA_LOCAL_MODEL'];
 
 /** Choosing another server also puts the address and the model choice back to that server's own (unless the environment sets them). */
 function saveServer(v) {
   const all = (store.settings && store.settings.settings) || {};
   const extra = {};
-  for (const k of ['WOA_LLM_URL', 'WOA_LOCAL_MODEL']) if (all[k] && !all[k].locked && all[k].source === 'file') extra[k] = null;
-  return save('WOA_LOCAL_SERVER', v, extra);
+  for (const k of ['LRA_LLM_URL', 'LRA_LOCAL_MODEL']) if (all[k] && !all[k].locked && all[k].source === 'file') extra[k] = null;
+  return save('LRA_LOCAL_SERVER', v, extra);
 }
 
 async function save(key, value, extra) {
@@ -298,8 +298,8 @@ function connectedRows(server, off, rows) {
   const m = store.modelState && store.modelState.server === server ? store.modelState : null;
   const def = LOCAL_SERVERS[server];
   const all = (store.settings && store.settings.settings) || {};
-  const us = all.WOA_LLM_URL;
-  const ms = all.WOA_LOCAL_MODEL;
+  const us = all.LRA_LLM_URL;
+  const ms = all.LRA_LOCAL_MODEL;
   const url = (us && us.value) || '';
   const inUse = url || def.url;
   const running = runIsActive();
@@ -309,8 +309,8 @@ function connectedRows(server, off, rows) {
     ? 'The address of any server that speaks the OpenAI-compatible API (vLLM, Jan, KoboldCpp, LocalAI, a machine on your network). It usually ends in /v1.'
     : 'Where ' + def.label + ' listens. Leave it empty for the usual address, ' + def.url + '.';
   rows.push(row('Address', addrDesc + (away ? ' This address is not this computer: your task, the pages the team reads and its notes are sent there.' : ''),
-    (l, d) => textField(url, def.url || 'http://localhost:8000/v1', 300, (v) => { if (v !== url) save('WOA_LLM_URL', v); }, { labelId: l, descId: d, fid: 'llm-url', disabled: off || !us || us.locked || !!saving.WOA_LLM_URL }),
-    { note: noteFor('WOA_LLM_URL', us), cls: 'row--wide' }));
+    (l, d) => textField(url, def.url || 'http://localhost:8000/v1', 300, (v) => { if (v !== url) save('LRA_LLM_URL', v); }, { labelId: l, descId: d, fid: 'llm-url', disabled: off || !us || us.locked || !!saving.LRA_LLM_URL }),
+    { note: noteFor('LRA_LLM_URL', us), cls: 'row--wide' }));
   if (!m || !m.serverRunning) {
     if (def.command) rows.push(row('Start ' + def.label, def.label + ' runs on its own, not in this app. Start it with this command and leave it running. The app only talks to it.', () => commandBox(def.command)));
     else if (m) rows.push(row('Not answering', 'Nothing answers at ' + (inUse || 'this address') + '/models. Start the server, or correct the address.', null));
@@ -320,8 +320,8 @@ function connectedRows(server, off, rows) {
     else {
       const opts = (m.selected ? [] : [['', 'Choose…']]).concat(avail.map((a) => [a.key, a.key]));
       rows.push(row('Model', avail.length === 1 ? 'The one model ' + localServerName(server) + ' lists.' : 'The models ' + localServerName(server) + ' lists. The team uses the one you choose.',
-        (l, d) => popup(opts, m.selected || '', (v) => { if (v) save('WOA_LOCAL_MODEL', v); }, { labelId: l, descId: d, fid: 'local-model', disabled: off || running || avail.length === 1 || !ms || ms.locked || !!saving.WOA_LOCAL_MODEL }),
-        { note: running ? h('p', 'row-note', 'Stop the run to change the model.') : noteFor('WOA_LOCAL_MODEL', ms) }));
+        (l, d) => popup(opts, m.selected || '', (v) => { if (v) save('LRA_LOCAL_MODEL', v); }, { labelId: l, descId: d, fid: 'local-model', disabled: off || running || avail.length === 1 || !ms || ms.locked || !!saving.LRA_LOCAL_MODEL }),
+        { note: running ? h('p', 'row-note', 'Stop the run to change the model.') : noteFor('LRA_LOCAL_MODEL', ms) }));
     }
     rows.push(row('Context window', 'The team needs about 32,000 tokens of context and sends up to ' + ((store.config && store.config.parallel) || 2) + ' requests at once. This app cannot set that on ' + localServerName(server) + ': set it where you start the server. A smaller window cuts long pages and notes short.', null));
   }
@@ -331,14 +331,14 @@ function localRows(off, rows) {
   const m = store.modelState;
   const running = runIsActive();
   const busy = !!ui.pending || !!(m && m.busy);
-  const ss = store.settings && store.settings.settings && store.settings.settings.WOA_LOCAL_SERVER;
+  const ss = store.settings && store.settings.settings && store.settings.settings.LRA_LOCAL_SERVER;
   const server = localServerId();
-  rows.push(row('Local model server', 'The program that runs the model. LM Studio is started and loaded by this app; the others you start yourself and the app talks to them. A change applies from the next run.', (l, d) => popup(SERVER_OPTIONS, server, (v) => saveServer(v), { labelId: l, descId: d, fid: 'server', disabled: off || !ss || ss.locked }), { note: noteFor('WOA_LOCAL_SERVER', ss) }));
+  rows.push(row('Local model server', 'The program that runs the model. LM Studio is started and loaded by this app; the others you start yourself and the app talks to them. A change applies from the next run.', (l, d) => popup(SERVER_OPTIONS, server, (v) => saveServer(v), { labelId: l, descId: d, fid: 'server', disabled: off || !ss || ss.locked }), { note: noteFor('LRA_LOCAL_SERVER', ss) }));
   if (server === 'splash') { splashRows(off, rows); return; }
   if (!LOCAL_SERVERS[server].managed) { connectedRows(server, off, rows); return; }
   rows.push(stateRow('Status', modelStatus()));
   if (!m || !m.lmsAvailable) {
-    if (m) rows.push(row('LM Studio', 'The LM Studio command line tool (lms) was not found, so models cannot be loaded from here. Install LM Studio, or set WOA_LMS_BIN.'));
+    if (m) rows.push(row('LM Studio', 'The LM Studio command line tool (lms) was not found, so models cannot be loaded from here. Install LM Studio, or set LRA_LMS_BIN.'));
     return;
   }
   const loaded = m.loaded || [];
@@ -495,42 +495,42 @@ async function removeKey(p) {
 function searchSection(S, off) {
   const rows = [];
   rows.push(stateRow('Status', searchStatus()));
-  const eng = S.WOA_SEARCH;
-  rows.push(row('Search engine', 'DuckDuckGo needs nothing set up. SearXNG is steadier for long research: it runs in a local container (Docker or OrbStack) that you create once with the command npm run searxng. If it is not available the app uses DuckDuckGo.', (l, d) => segmented([['searxng', 'SearXNG'], ['ddg', 'DuckDuckGo']], eng.value, (v) => save('WOA_SEARCH', v), { labelId: l, descId: d, fid: 'search', disabled: off || eng.locked }), { tag: 'Applies after restart', note: noteFor('WOA_SEARCH', eng) }));
-  const ex = S.WOA_EXTRA_SOURCES;
+  const eng = S.LRA_SEARCH;
+  rows.push(row('Search engine', 'DuckDuckGo needs nothing set up. SearXNG is steadier for long research: it runs in a local container (Docker or OrbStack) that you create once with the command npm run searxng. If it is not available the app uses DuckDuckGo.', (l, d) => segmented([['searxng', 'SearXNG'], ['ddg', 'DuckDuckGo']], eng.value, (v) => save('LRA_SEARCH', v), { labelId: l, descId: d, fid: 'search', disabled: off || eng.locked }), { tag: 'Applies after restart', note: noteFor('LRA_SEARCH', eng) }));
+  const ex = S.LRA_EXTRA_SOURCES;
   const names = { arxiv: 'arXiv', openalex: 'OpenAlex', hn: 'Hacker News' };
   const on = ex.value.length > 0;
   const partial = on && ex.value.length < 3;
-  rows.push(row('Extra sources', (partial ? 'On for ' + ex.value.map((x) => names[x]).join(' and ') + ' only (set in woa.config). ' : '') + 'Also look in arXiv, OpenAlex and Hacker News for the scouts’ questions. Only the search words leave this computer.', (l, d) => toggle(on, (v) => save('WOA_EXTRA_SOURCES', v), { labelId: l, descId: d, fid: 'sources', disabled: off || ex.locked }), { note: noteFor('WOA_EXTRA_SOURCES', ex) }));
+  rows.push(row('Extra sources', (partial ? 'On for ' + ex.value.map((x) => names[x]).join(' and ') + ' only (set in lra.config). ' : '') + 'Also look in arXiv, OpenAlex and Hacker News for the scouts’ questions. Only the search words leave this computer.', (l, d) => toggle(on, (v) => save('LRA_EXTRA_SOURCES', v), { labelId: l, descId: d, fid: 'sources', disabled: off || ex.locked }), { note: noteFor('LRA_EXTRA_SOURCES', ex) }));
   return group('search', 'Search', rows);
 }
 
 function teamSection(S, f, off) {
   const rows = [];
-  const names = S.WOA_AGENT_NAMES;
+  const names = S.LRA_AGENT_NAMES;
   for (const a of f.agents) {
     const [role, what] = ROLE[a.id] || [a.role, ''];
     const cur = (names.value && names.value[a.id]) || a.defaultName;
-    rows.push(row(role, what, (l, d) => textField(cur, a.defaultName, f.limits.agentName, (v) => save('WOA_AGENT_NAMES', { [a.id]: v }), { labelId: l, descId: d, fid: 'name-' + a.id, disabled: off || names.locked })));
+    rows.push(row(role, what, (l, d) => textField(cur, a.defaultName, f.limits.agentName, (v) => save('LRA_AGENT_NAMES', { [a.id]: v }), { labelId: l, descId: d, fid: 'name-' + a.id, disabled: off || names.locked })));
   }
-  if (names.locked) rows.push(row('Names', null, null, { note: noteFor('WOA_AGENT_NAMES', names) }));
-  else if (notes.WOA_AGENT_NAMES) rows.push(row('Names', null, null, { note: noteFor('WOA_AGENT_NAMES', names) }));
-  const hn = S.WOA_HUMAN_NAME;
-  rows.push(row('Your name', 'How the team and the feed call you.', (l, d) => textField(hn.value === 'You' ? '' : hn.value, 'You', f.limits.humanName, (v) => save('WOA_HUMAN_NAME', v), { labelId: l, descId: d, fid: 'human', disabled: off || hn.locked }), { note: noteFor('WOA_HUMAN_NAME', hn) }));
-  const w = S.WOA_INTAKE_WAIT;
+  if (names.locked) rows.push(row('Names', null, null, { note: noteFor('LRA_AGENT_NAMES', names) }));
+  else if (notes.LRA_AGENT_NAMES) rows.push(row('Names', null, null, { note: noteFor('LRA_AGENT_NAMES', names) }));
+  const hn = S.LRA_HUMAN_NAME;
+  rows.push(row('Your name', 'How the team and the feed call you.', (l, d) => textField(hn.value === 'You' ? '' : hn.value, 'You', f.limits.humanName, (v) => save('LRA_HUMAN_NAME', v), { labelId: l, descId: d, fid: 'human', disabled: off || hn.locked }), { note: noteFor('LRA_HUMAN_NAME', hn) }));
+  const w = S.LRA_INTAKE_WAIT;
   const opts = WAITS.some((x) => x[0] === w.value) ? WAITS : [...WAITS, [w.value, w.value + ' seconds']].sort((a, b) => a[0] - b[0]);
-  rows.push(row('Wait for your answers', 'How long the team waits for your answers to its first questions before it starts. You can change this for one run under Advanced on the new research form.', (l, d) => popup(opts, w.value, (v) => save('WOA_INTAKE_WAIT', Number(v)), { labelId: l, descId: d, fid: 'wait', disabled: off || w.locked }), { note: noteFor('WOA_INTAKE_WAIT', w) }));
+  rows.push(row('Wait for your answers', 'How long the team waits for your answers to its first questions before it starts. You can change this for one run under Advanced on the new research form.', (l, d) => popup(opts, w.value, (v) => save('LRA_INTAKE_WAIT', Number(v)), { labelId: l, descId: d, fid: 'wait', disabled: off || w.locked }), { note: noteFor('LRA_INTAKE_WAIT', w) }));
   return group('team', 'Team', rows, 'Names and the wait apply from the next run. Leave a name empty to use the default.');
 }
 
 function stepsSection(S, off) {
   const rows = [];
-  const fu = S.WOA_FOLLOWUPS;
-  rows.push(row('Follow-up questions', 'After its questions, each scout may ask this many new questions about something one of its notes revealed. Each one is another search round with a few page reads, so the run takes longer. 0 is fastest.', (l, d) => segmented([[0, '0'], [1, '1'], [2, '2']], fu.value, (v) => save('WOA_FOLLOWUPS', Number(v)), { labelId: l, descId: d, fid: 'followups', disabled: off || fu.locked }), { note: noteFor('WOA_FOLLOWUPS', fu) }));
-  const mo = S.WOA_MODERATOR;
-  rows.push(row('Look for unused findings', 'Before the report is read, the skeptic looks for good notes the draft does not cite and the editor works up to three of them in. It adds one model call and up to three section rewrites near the end.', (l, d) => toggle(mo.value, (v) => save('WOA_MODERATOR', v), { labelId: l, descId: d, fid: 'moderator', disabled: off || mo.locked }), { note: noteFor('WOA_MODERATOR', mo) }));
-  const pa = S.WOA_PARALLEL;
-  rows.push(row('Scouts work in parallel', 'The two scouts research at the same time, and review batches and report sections go to the model together. This is faster; each single request is slower. Off runs everything one after the other.', (l, d) => toggle(pa.value > 1, (v) => { if (v !== pa.value > 1) save('WOA_PARALLEL', v ? 2 : 1); }, { labelId: l, descId: d, fid: 'parallel', disabled: off || pa.locked }), { note: noteFor('WOA_PARALLEL', pa) }));
+  const fu = S.LRA_FOLLOWUPS;
+  rows.push(row('Follow-up questions', 'After its questions, each scout may ask this many new questions about something one of its notes revealed. Each one is another search round with a few page reads, so the run takes longer. 0 is fastest.', (l, d) => segmented([[0, '0'], [1, '1'], [2, '2']], fu.value, (v) => save('LRA_FOLLOWUPS', Number(v)), { labelId: l, descId: d, fid: 'followups', disabled: off || fu.locked }), { note: noteFor('LRA_FOLLOWUPS', fu) }));
+  const mo = S.LRA_MODERATOR;
+  rows.push(row('Look for unused findings', 'Before the report is read, the skeptic looks for good notes the draft does not cite and the editor works up to three of them in. It adds one model call and up to three section rewrites near the end.', (l, d) => toggle(mo.value, (v) => save('LRA_MODERATOR', v), { labelId: l, descId: d, fid: 'moderator', disabled: off || mo.locked }), { note: noteFor('LRA_MODERATOR', mo) }));
+  const pa = S.LRA_PARALLEL;
+  rows.push(row('Scouts work in parallel', 'The two scouts research at the same time, and review batches and report sections go to the model together. This is faster; each single request is slower. Off runs everything one after the other.', (l, d) => toggle(pa.value > 1, (v) => { if (v !== pa.value > 1) save('LRA_PARALLEL', v ? 2 : 1); }, { labelId: l, descId: d, fid: 'parallel', disabled: off || pa.locked }), { note: noteFor('LRA_PARALLEL', pa) }));
   return group('steps', 'Research steps', rows, 'These apply from the next run.');
 }
 

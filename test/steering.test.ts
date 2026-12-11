@@ -10,11 +10,11 @@ import { LENSES, LENS_IDS } from '../src/engine/lenses.ts';
 import { todayInfo } from '../src/engine/roles.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-steer-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_PARALLEL = '1'; // these tests script one scout after the other; test/parallel.test.ts covers the concurrent lanes
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-process.env.WOA_MODEL = 'fake-model';
-process.env.WOA_EXTRA_SOURCES = 'none'; // the extra sources are tested in harvest.test.ts
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_PARALLEL = '1'; // these tests script one scout after the other; test/parallel.test.ts covers the concurrent lanes
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+process.env.LRA_MODEL = 'fake-model';
+process.env.LRA_EXTRA_SOURCES = 'none'; // the extra sources are tested in harvest.test.ts
 
 interface Msg { role: string; content: string | null }
 interface Script {
@@ -139,7 +139,7 @@ let base = '';
 let server: http.Server;
 before(async () => {
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
   const tools = await import('../src/engine/tools.ts');
   tools.setToolOverrides({
     fetchPage: async (url) => ({ url, title: 'T', text: 'Some page text. '.repeat(40), ...(url.endsWith('/b') ? { dateHint: '2026-05-02' } : {}) }),

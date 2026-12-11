@@ -2,7 +2,7 @@ runs/
 node_modules/
 .DS_Store
 searxng/
-woa.config
+lra.config
 Local Research Agents.app/
 woa.app/
 app/icon-preview.png

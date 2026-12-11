@@ -1,4 +1,4 @@
-// The settings the Settings page can change, kept in woa.config (plain KEY=VALUE, git-ignored, never a secret).
+// The settings the Settings page can change, kept in lra.config (plain KEY=VALUE, git-ignored, never a secret).
 //
 // A strict whitelist: every key here has a validator and a way back to its raw text; nothing else is ever written.
 // Precedence is unchanged: a variable set outside the file wins and the setting is "locked". Most settings are read by the
@@ -49,14 +49,14 @@ function namesFromRaw(raw: string): Record<string, string> {
 
 const DEFS: Def[] = [
   {
-    key: 'WOA_LOCAL_SERVER', apply: 'next-run', default: 'lmstudio',
+    key: 'LRA_LOCAL_SERVER', apply: 'next-run', default: 'lmstudio',
     fromRaw: (raw) => parseLocalServer(raw),
     check: (i) => (typeof i === 'string' && (LOCAL_SERVERS as readonly string[]).includes(i) ? { ok: true, value: i } : { ok: false, error: `the local model server must be one of: ${LOCAL_SERVERS.join(', ')}` }),
     toRaw: (v) => (v === 'lmstudio' ? null : String(v)),
   } satisfies Def<string> as Def,
   {
     // the address of the local server; empty = the default address of the selected server
-    key: 'WOA_LLM_URL', apply: 'next-run', default: '',
+    key: 'LRA_LLM_URL', apply: 'next-run', default: '',
     fromRaw: (raw) => raw.trim().replace(/\/+$/, ''),
     check(input) {
       if (typeof input !== 'string') return { ok: false, error: 'the server address must be text' };
@@ -68,7 +68,7 @@ const DEFS: Def[] = [
   } satisfies Def<string> as Def,
   {
     // the model to use on a connected server that lists several (Ollama, llama.cpp, another server)
-    key: 'WOA_LOCAL_MODEL', apply: 'next-run', default: '',
+    key: 'LRA_LOCAL_MODEL', apply: 'next-run', default: '',
     fromRaw: (raw) => raw.trim(),
     check(input) {
       if (typeof input !== 'string') return { ok: false, error: 'the model must be text' };
@@ -80,25 +80,25 @@ const DEFS: Def[] = [
     toRaw: (v) => v || null,
   } satisfies Def<string> as Def,
   {
-    key: 'WOA_FOLLOWUPS', apply: 'next-run', default: 2,
-    fromRaw: (raw) => followupLimit({ WOA_FOLLOWUPS: raw }),
+    key: 'LRA_FOLLOWUPS', apply: 'next-run', default: 2,
+    fromRaw: (raw) => followupLimit({ LRA_FOLLOWUPS: raw }),
     check: intIn('follow-up questions', 0, 2),
     toRaw: (v) => String(v),
   } satisfies Def<number> as Def,
   {
-    key: 'WOA_MODERATOR', apply: 'next-run', default: true,
-    fromRaw: (raw) => moderatorEnabled({ WOA_MODERATOR: raw }),
+    key: 'LRA_MODERATOR', apply: 'next-run', default: true,
+    fromRaw: (raw) => moderatorEnabled({ LRA_MODERATOR: raw }),
     check: (i) => (typeof i === 'boolean' ? { ok: true, value: i } : { ok: false, error: 'the unused-findings step must be true or false' }),
     toRaw: (v) => (v ? '1' : '0'),
   } satisfies Def<boolean> as Def,
   {
-    key: 'WOA_PARALLEL', apply: 'next-run', default: 2,
-    fromRaw: (raw) => parallelism({ WOA_PARALLEL: raw }),
+    key: 'LRA_PARALLEL', apply: 'next-run', default: 2,
+    fromRaw: (raw) => parallelism({ LRA_PARALLEL: raw }),
     check: intIn('parallel lanes', 1, 4),
     toRaw: (v) => String(v),
   } satisfies Def<number> as Def,
   {
-    key: 'WOA_AGENT_NAMES', apply: 'next-run', default: Object.fromEntries(AGENTS.map((a) => [a.id, a.name])),
+    key: 'LRA_AGENT_NAMES', apply: 'next-run', default: Object.fromEntries(AGENTS.map((a) => [a.id, a.name])),
     fromRaw: namesFromRaw,
     check(input, current: Record<string, string>) {
       if (!input || typeof input !== 'object' || Array.isArray(input)) return { ok: false, error: 'names must be an object of agent id to name' };
@@ -119,8 +119,8 @@ const DEFS: Def[] = [
     },
   } satisfies Def<Record<string, string>> as Def,
   {
-    key: 'WOA_HUMAN_NAME', apply: 'next-run', default: 'You',
-    fromRaw: (raw) => humanName({ WOA_HUMAN_NAME: raw }),
+    key: 'LRA_HUMAN_NAME', apply: 'next-run', default: 'You',
+    fromRaw: (raw) => humanName({ LRA_HUMAN_NAME: raw }),
     check(input) {
       if (typeof input !== 'string') return { ok: false, error: 'your name must be text' };
       const n = input.trim();
@@ -131,19 +131,19 @@ const DEFS: Def[] = [
     toRaw: (v) => (v === 'You' ? null : String(v)),
   } satisfies Def<string> as Def,
   {
-    key: 'WOA_INTAKE_WAIT', apply: 'next-run', default: 120,
-    fromRaw: (raw) => intakeWaitDefault(null, { WOA_INTAKE_WAIT: raw }),
+    key: 'LRA_INTAKE_WAIT', apply: 'next-run', default: 120,
+    fromRaw: (raw) => intakeWaitDefault(null, { LRA_INTAKE_WAIT: raw }),
     check: intIn('the wait', 0, MAX_INTAKE_WAIT_SEC),
     toRaw: (v) => String(v),
   } satisfies Def<number> as Def,
   {
-    key: 'WOA_SEARCH', apply: 'restart', default: 'ddg',
+    key: 'LRA_SEARCH', apply: 'restart', default: 'ddg',
     fromRaw: (raw) => (raw.trim().toLowerCase() === 'searxng' ? 'searxng' : 'ddg'),
     check: (i) => (i === 'searxng' || i === 'ddg' ? { ok: true, value: i } : { ok: false, error: 'the search engine must be "searxng" or "ddg"' }),
     toRaw: (v) => String(v),
   } satisfies Def<string> as Def,
   {
-    key: 'WOA_EXTRA_SOURCES', apply: 'next-run', default: [...EXTRA_SOURCES],
+    key: 'LRA_EXTRA_SOURCES', apply: 'next-run', default: [...EXTRA_SOURCES],
     fromRaw: (raw) => enabledSources(raw),
     // on or off for all of them; a partial list can only be written by hand in the file
     check: (i, cur: string[]) => (typeof i === 'boolean' ? { ok: true, value: i ? (cur.length ? cur : [...EXTRA_SOURCES]) : [] } : { ok: false, error: 'extra sources must be true or false' }),
@@ -177,7 +177,7 @@ const isLocked = (ctx: SettingsCtx, key: string): boolean => envRaw(ctx, key) !=
 
 /**
  * Bring the environment in line with the file for the settings the engine reads on every call, except what is locked.
- * Called at the start of each run, so editing woa.config by hand also needs no restart.
+ * Called at the start of each run, so editing lra.config by hand also needs no restart.
  */
 export function syncEnv(ctx: SettingsCtx = defaultCtx()): void {
   const parsed = parseConfig(readText(ctx.path));
@@ -213,7 +213,7 @@ export interface SettingsSnapshot {
   settings: Record<string, SettingState>;
 }
 
-/** `fileRead`: this server reads the file (managed mode, or an explicit WOA_CONFIG); else a change applies to this session only. */
+/** `fileRead`: this server reads the file (managed mode, or an explicit LRA_CONFIG); else a change applies to this session only. */
 export function readSettings(ctx: SettingsCtx = defaultCtx(), fileRead = false): SettingsSnapshot {
   const text = readText(ctx.path);
   const parsed = parseConfig(text);
@@ -233,7 +233,7 @@ export function readSettings(ctx: SettingsCtx = defaultCtx(), fileRead = false):
       locked,
       pendingRestart: d.apply === 'restart' && !locked && !sameValue(saved, effective),
     };
-    if (locked) s.lockedReason = `Set by the environment variable ${d.key}, which wins over woa.config. Remove it where it is set and restart the app to change it here.`;
+    if (locked) s.lockedReason = `Set by the environment variable ${d.key}, which wins over lra.config. Remove it where it is set and restart the app to change it here.`;
     settings[d.key] = s;
   }
   return {
@@ -264,7 +264,7 @@ export function writeSettings(input: unknown, ctx: SettingsCtx = defaultCtx(), f
   for (const [key, v] of Object.entries(input)) {
     const d = DEFS.find((x) => x.key === key);
     if (!d) throw new SettingsError(400, `"${key.slice(0, 40)}" is not a setting that can be changed here`);
-    if (isLocked(ctx, key)) throw new SettingsError(409, `${key} is set by an environment variable, which takes precedence over woa.config`);
+    if (isLocked(ctx, key)) throw new SettingsError(409, `${key} is set by an environment variable, which takes precedence over lra.config`);
     if (v === null) { updates[key] = null; continue; }
     const current = parsed[key] ? d.fromRaw(parsed[key]) : d.default;
     const r = d.check(v, current);

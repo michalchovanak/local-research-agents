@@ -17,8 +17,8 @@ const num = (v: unknown): number | undefined => (typeof v === 'number' && Number
 
 // ---------------------------------------------------------------- retry
 
-const retryBaseMs = (): number => Number(process.env.WOA_RETRY_BASE_MS) || 1000;
-const retryMax = (): number => (process.env.WOA_RETRY_MAX !== undefined && process.env.WOA_RETRY_MAX !== '' ? Math.max(0, Number(process.env.WOA_RETRY_MAX) || 0) : 3);
+const retryBaseMs = (): number => Number(process.env.LRA_RETRY_BASE_MS) || 1000;
+const retryMax = (): number => (process.env.LRA_RETRY_MAX !== undefined && process.env.LRA_RETRY_MAX !== '' ? Math.max(0, Number(process.env.LRA_RETRY_MAX) || 0) : 3);
 const MAX_WAIT_MS = 60_000;
 
 /** Seconds ("2", "0.5") or an HTTP date. */

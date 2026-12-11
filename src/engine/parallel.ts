@@ -1,4 +1,4 @@
-// Concurrency for independent work: the setting WOA_PARALLEL and a small ordered pool.
+// Concurrency for independent work: the setting LRA_PARALLEL and a small ordered pool.
 // Everything is single-threaded JS, so event emission (appendFileSync), note allocation (addNote) and the section cache
 // write are synchronous and cannot interleave; what can interleave are the awaits in between, which this module keeps
 // deterministic: results come back in input order whatever the completion order, and one failure stops the others.
@@ -6,9 +6,9 @@
 export const DEFAULT_PARALLEL = 2;
 export const MAX_PARALLEL = 4;
 
-/** WOA_PARALLEL (env, or woa.config in managed mode): concurrent LLM lanes, clamped to 1..4, default 2. 1 = fully sequential. Read on every call. */
+/** LRA_PARALLEL (env, or lra.config in managed mode): concurrent LLM lanes, clamped to 1..4, default 2. 1 = fully sequential. Read on every call. */
 export function parallelism(env: Record<string, string | undefined> = process.env): number {
-  const raw = env.WOA_PARALLEL;
+  const raw = env.LRA_PARALLEL;
   if (raw === undefined || raw.trim() === '') return DEFAULT_PARALLEL;
   const n = Math.floor(Number(raw));
   return Number.isFinite(n) ? Math.min(MAX_PARALLEL, Math.max(1, n)) : DEFAULT_PARALLEL;

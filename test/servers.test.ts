@@ -9,12 +9,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-servers-'));
-process.env.WOA_CONFIG = join(dir, 'woa.config');
-process.env.WOA_RUNS_DIR = join(dir, 'runs');
-process.env.WOA_KEYS_FILE = join(dir, 'cfg', 'keys.json');
-process.env.WOA_KEYSTORE = 'file';
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-const OURS = ['WOA_LLM_URL', 'WOA_LOCAL_SERVER', 'WOA_LOCAL_MODEL', 'SPLASH_PORT', 'WOA_MODEL', 'WOA_MOCK', 'WOA_MANAGED', 'WOA_PROVIDER'];
+process.env.LRA_CONFIG = join(dir, 'lra.config');
+process.env.LRA_RUNS_DIR = join(dir, 'runs');
+process.env.LRA_KEYS_FILE = join(dir, 'cfg', 'keys.json');
+process.env.LRA_KEYSTORE = 'file';
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+const OURS = ['LRA_LLM_URL', 'LRA_LOCAL_SERVER', 'LRA_LOCAL_MODEL', 'SPLASH_PORT', 'LRA_MODEL', 'LRA_MOCK', 'LRA_MANAGED', 'LRA_PROVIDER'];
 for (const k of OURS) delete process.env[k];
 
 const lms = await import('../src/engine/lms.ts');
@@ -73,7 +73,7 @@ const post = (path: string, body?: unknown) => api(path, { method: 'POST', body:
 const put = (settings: Record<string, unknown>) => api('/api/settings', { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ settings }) });
 /** Back to a clean LM Studio default, through the page's own route so the file and the environment agree. */
 const reset = async () => {
-  await put({ WOA_LOCAL_SERVER: null, WOA_LLM_URL: null, WOA_LOCAL_MODEL: null });
+  await put({ LRA_LOCAL_SERVER: null, LRA_LLM_URL: null, LRA_LOCAL_MODEL: null });
   for (const k of OURS) { delete process.env[k]; fileSupplied.delete(k); }
 };
 
@@ -89,14 +89,14 @@ test('the table: only LM Studio is managed, every server has a label and an addr
   assert.equal(ls.parseLocalServer('custom'), 'custom');
   assert.equal(ls.parseLocalServer('vllm'), 'lmstudio');
   assert.equal(ls.localServerManaged({}), true);
-  assert.equal(ls.localServerManaged({ WOA_LOCAL_SERVER: 'ollama' }), false);
+  assert.equal(ls.localServerManaged({ LRA_LOCAL_SERVER: 'ollama' }), false);
 });
 
-test('base URL: each server has its usual address, WOA_LLM_URL wins over all of them', () => {
-  assert.equal(ls.localBaseUrl({ WOA_LOCAL_SERVER: 'ollama' }), 'http://localhost:11434/v1');
-  assert.equal(ls.localBaseUrl({ WOA_LOCAL_SERVER: 'llamacpp' }), 'http://localhost:8080/v1');
-  assert.equal(ls.localBaseUrl({ WOA_LOCAL_SERVER: 'ollama', SPLASH_PORT: '8123' }), 'http://localhost:11434/v1');
-  for (const s of ls.LOCAL_SERVERS) assert.equal(ls.localBaseUrl({ WOA_LOCAL_SERVER: s, WOA_LLM_URL: 'http://10.0.0.5:9000/v1/' }), 'http://10.0.0.5:9000/v1');
+test('base URL: each server has its usual address, LRA_LLM_URL wins over all of them', () => {
+  assert.equal(ls.localBaseUrl({ LRA_LOCAL_SERVER: 'ollama' }), 'http://localhost:11434/v1');
+  assert.equal(ls.localBaseUrl({ LRA_LOCAL_SERVER: 'llamacpp' }), 'http://localhost:8080/v1');
+  assert.equal(ls.localBaseUrl({ LRA_LOCAL_SERVER: 'ollama', SPLASH_PORT: '8123' }), 'http://localhost:11434/v1');
+  for (const s of ls.LOCAL_SERVERS) assert.equal(ls.localBaseUrl({ LRA_LOCAL_SERVER: s, LRA_LLM_URL: 'http://10.0.0.5:9000/v1/' }), 'http://10.0.0.5:9000/v1');
 });
 
 test('an address as typed: scheme and /v1 are filled in, anything that is not a plain http(s) URL is refused', () => {
@@ -110,36 +110,36 @@ test('an address as typed: scheme and /v1 are filled in, anything that is not a 
 
 test('settings: the address and the model are written to the file, cleaned up, and removed when emptied', async () => {
   await reset();
-  assert.ok(st.SETTING_KEYS.includes('WOA_LLM_URL') && st.SETTING_KEYS.includes('WOA_LOCAL_MODEL'));
-  const r = await put({ WOA_LOCAL_SERVER: 'ollama', WOA_LLM_URL: fakeUrl.replace('/v1', '').replace('http://', ''), WOA_LOCAL_MODEL: ' gemma3:27b ' });
+  assert.ok(st.SETTING_KEYS.includes('LRA_LLM_URL') && st.SETTING_KEYS.includes('LRA_LOCAL_MODEL'));
+  const r = await put({ LRA_LOCAL_SERVER: 'ollama', LRA_LLM_URL: fakeUrl.replace('/v1', '').replace('http://', ''), LRA_LOCAL_MODEL: ' gemma3:27b ' });
   assert.equal(r.status, 200);
-  assert.equal(r.json().settings.WOA_LLM_URL.value, fakeUrl);
-  assert.equal(r.json().settings.WOA_LOCAL_MODEL.value, 'gemma3:27b');
-  assert.equal(process.env.WOA_LLM_URL, fakeUrl);
-  const file = readFileSync(process.env.WOA_CONFIG as string, 'utf8');
-  assert.match(file, /^WOA_LOCAL_SERVER=ollama$/m);
-  assert.ok(file.includes(`WOA_LLM_URL=${fakeUrl}\n`));
-  assert.match(file, /^WOA_LOCAL_MODEL=gemma3:27b$/m);
-  for (const bad of ['ftp://x', 'http://u:p@h/v1', 7, {}]) assert.equal((await put({ WOA_LLM_URL: bad })).status, 400);
-  for (const bad of ['a"b', 'x'.repeat(201), 3]) assert.equal((await put({ WOA_LOCAL_MODEL: bad })).status, 400);
-  const cleared = await put({ WOA_LLM_URL: '', WOA_LOCAL_MODEL: '' });
-  assert.equal(cleared.json().settings.WOA_LLM_URL.value, '');
-  assert.equal(process.env.WOA_LLM_URL, undefined);
-  assert.equal(readFileSync(process.env.WOA_CONFIG as string, 'utf8'), 'WOA_LOCAL_SERVER=ollama\n');
+  assert.equal(r.json().settings.LRA_LLM_URL.value, fakeUrl);
+  assert.equal(r.json().settings.LRA_LOCAL_MODEL.value, 'gemma3:27b');
+  assert.equal(process.env.LRA_LLM_URL, fakeUrl);
+  const file = readFileSync(process.env.LRA_CONFIG as string, 'utf8');
+  assert.match(file, /^LRA_LOCAL_SERVER=ollama$/m);
+  assert.ok(file.includes(`LRA_LLM_URL=${fakeUrl}\n`));
+  assert.match(file, /^LRA_LOCAL_MODEL=gemma3:27b$/m);
+  for (const bad of ['ftp://x', 'http://u:p@h/v1', 7, {}]) assert.equal((await put({ LRA_LLM_URL: bad })).status, 400);
+  for (const bad of ['a"b', 'x'.repeat(201), 3]) assert.equal((await put({ LRA_LOCAL_MODEL: bad })).status, 400);
+  const cleared = await put({ LRA_LLM_URL: '', LRA_LOCAL_MODEL: '' });
+  assert.equal(cleared.json().settings.LRA_LLM_URL.value, '');
+  assert.equal(process.env.LRA_LLM_URL, undefined);
+  assert.equal(readFileSync(process.env.LRA_CONFIG as string, 'utf8'), 'LRA_LOCAL_SERVER=ollama\n');
   await reset();
 });
 
 test('settings: an address set in the environment is locked', () => {
-  const ctx = { path: join(dir, 'locked.config'), env: { WOA_LLM_URL: 'http://localhost:9/v1' } as NodeJS.ProcessEnv, supplied: new Set<string>() };
-  assert.equal(st.readSettings(ctx).settings.WOA_LLM_URL.locked, true);
-  assert.throws(() => st.writeSettings({ WOA_LLM_URL: 'http://localhost:11434/v1' }, ctx), /environment variable/);
+  const ctx = { path: join(dir, 'locked.config'), env: { LRA_LLM_URL: 'http://localhost:9/v1' } as NodeJS.ProcessEnv, supplied: new Set<string>() };
+  assert.equal(st.readSettings(ctx).settings.LRA_LLM_URL.locked, true);
+  assert.throws(() => st.writeSettings({ LRA_LLM_URL: 'http://localhost:11434/v1' }, ctx), /environment variable/);
 });
 
 test('model state: the list the server gives, and the choice (saved, else the only one, else none)', async () => {
   await reset();
   lmsCalls.length = 0;
   models = ['qwen3:30b', 'gemma3:27b'];
-  await put({ WOA_LOCAL_SERVER: 'ollama', WOA_LLM_URL: fakeUrl });
+  await put({ LRA_LOCAL_SERVER: 'ollama', LRA_LLM_URL: fakeUrl });
   let s = (await api('/api/model')).json();
   assert.equal(s.server, 'ollama');
   assert.equal(s.serverRunning, true);
@@ -151,7 +151,7 @@ test('model state: the list the server gives, and the choice (saved, else the on
   assert.equal(refused.status, 409);
   assert.match(refused.json().error, /Ollama lists more than one model\. Choose one in Settings\./);
 
-  await put({ WOA_LOCAL_MODEL: 'gemma3:27b' });
+  await put({ LRA_LOCAL_MODEL: 'gemma3:27b' });
   s = (await api('/api/model')).json();
   assert.equal(s.selected, 'gemma3:27b');
   assert.deepEqual(s.loaded.map((m: { key: string }) => m.key), ['gemma3:27b']);
@@ -173,7 +173,7 @@ test('model state: the list the server gives, and the choice (saved, else the on
 test('the same for llama.cpp and for any other address, and the chat request carries the chosen model', async () => {
   await reset();
   for (const kind of ['llamacpp', 'custom'] as const) {
-    await put({ WOA_LOCAL_SERVER: kind, WOA_LLM_URL: fakeUrl, WOA_LOCAL_MODEL: 'qwen3:30b' });
+    await put({ LRA_LOCAL_SERVER: kind, LRA_LLM_URL: fakeUrl, LRA_LOCAL_MODEL: 'qwen3:30b' });
     const s = (await api('/api/model')).json();
     assert.deepEqual([s.server, s.selected], [kind, 'qwen3:30b']);
   }
@@ -186,7 +186,7 @@ test('the same for llama.cpp and for any other address, and the chat request car
 
 test('a server that does not answer: not running, no model, and a message that says how to start it', async () => {
   await reset();
-  await put({ WOA_LOCAL_SERVER: 'ollama', WOA_LLM_URL: 'http://127.0.0.1:1/v1' }); // nothing listens there; never port 11434
+  await put({ LRA_LOCAL_SERVER: 'ollama', LRA_LLM_URL: 'http://127.0.0.1:1/v1' }); // nothing listens there; never port 11434
   const s = (await api('/api/model')).json();
   assert.deepEqual([s.server, s.serverRunning, s.selected], ['ollama', false, null]);
   assert.equal((await api('/api/config')).json().llmReachable, false);
@@ -199,7 +199,7 @@ test('a server that does not answer: not running, no model, and a message that s
 
 test('load, unload and download answer 409 for a connected server and never call lms', async () => {
   await reset();
-  await put({ WOA_LOCAL_SERVER: 'ollama', WOA_LLM_URL: fakeUrl });
+  await put({ LRA_LOCAL_SERVER: 'ollama', LRA_LLM_URL: fakeUrl });
   lmsCalls.length = 0;
   for (const [path, body] of [['/api/model/load', { model: 'qwen3:30b' }], ['/api/model/unload', undefined], ['/api/models/download', { id: 'x' }]] as const) {
     const r = await post(path, body);

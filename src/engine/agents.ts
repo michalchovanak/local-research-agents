@@ -780,7 +780,7 @@ export function createLlmProvider(model: string): Provider {
       const earlier = all.filter((n) => !batchIds.has(n.noteId) && n.verdict !== 'reject');
       const batches: Note[][] = [];
       for (let i = 0; i < notes.length; i += REVIEW_BATCH) batches.push(notes.slice(i, i + REVIEW_BATCH));
-      // independent batches go to the model concurrently (WOA_PARALLEL); the answers are joined in batch order
+      // independent batches go to the model concurrently (LRA_PARALLEL); the answers are joined in batch order
       const answers = await mapPool(
         batches,
         parallelism(),

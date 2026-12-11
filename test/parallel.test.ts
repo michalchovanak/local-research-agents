@@ -1,4 +1,4 @@
-// Concurrency: WOA_PARALLEL, the ordered pool, and the real provider driven through the server with a fake LLM whose
+// Concurrency: LRA_PARALLEL, the ordered pool, and the real provider driven through the server with a fake LLM whose
 // answers arrive in adversarial orders. Nothing here touches the network or a real model.
 import { test, after, before } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,27 +11,27 @@ import { DEFAULT_PARALLEL, mapPool, parallelism } from '../src/engine/parallel.t
 import { setToolOverrides } from '../src/engine/tools.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-parallel-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-process.env.WOA_MODEL = 'fake-model';
-process.env.WOA_EXTRA_SOURCES = 'none';
-process.env.WOA_PAGES_PER_QUESTION = '3';
-process.env.WOA_QUERIES_PER_QUESTION = '1';
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+process.env.LRA_MODEL = 'fake-model';
+process.env.LRA_EXTRA_SOURCES = 'none';
+process.env.LRA_PAGES_PER_QUESTION = '3';
+process.env.LRA_QUERIES_PER_QUESTION = '1';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ---------- the setting and the pool ----------
 
-test('WOA_PARALLEL: default 2, clamped to 1..4, garbage falls back', () => {
+test('LRA_PARALLEL: default 2, clamped to 1..4, garbage falls back', () => {
   assert.equal(DEFAULT_PARALLEL, 2);
   assert.equal(parallelism({}), 2);
-  assert.equal(parallelism({ WOA_PARALLEL: '' }), 2);
-  assert.equal(parallelism({ WOA_PARALLEL: '1' }), 1);
-  assert.equal(parallelism({ WOA_PARALLEL: '3' }), 3);
-  assert.equal(parallelism({ WOA_PARALLEL: '99' }), 4);
-  assert.equal(parallelism({ WOA_PARALLEL: '0' }), 1);
-  assert.equal(parallelism({ WOA_PARALLEL: '-5' }), 1);
-  assert.equal(parallelism({ WOA_PARALLEL: 'many' }), 2);
+  assert.equal(parallelism({ LRA_PARALLEL: '' }), 2);
+  assert.equal(parallelism({ LRA_PARALLEL: '1' }), 1);
+  assert.equal(parallelism({ LRA_PARALLEL: '3' }), 3);
+  assert.equal(parallelism({ LRA_PARALLEL: '99' }), 4);
+  assert.equal(parallelism({ LRA_PARALLEL: '0' }), 1);
+  assert.equal(parallelism({ LRA_PARALLEL: '-5' }), 1);
+  assert.equal(parallelism({ LRA_PARALLEL: 'many' }), 2);
 });
 
 test('mapPool: results in input order whatever finishes first; never more than `limit` in flight', async () => {
@@ -174,7 +174,7 @@ let base = '';
 let server: http.Server;
 before(async () => {
   await new Promise<void>((r) => fake.listen(0, '127.0.0.1', r));
-  process.env.WOA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
+  process.env.LRA_LLM_URL = `http://127.0.0.1:${(fake.address() as { port: number }).port}/v1`;
   const { startServer } = await import('../src/server.ts');
   server = await startServer(0);
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -212,8 +212,8 @@ function install(): void {
 }
 
 async function start(parallel: string, o: { leads?: string } = {}): Promise<string> {
-  process.env.WOA_PARALLEL = parallel;
-  process.env.WOA_LEAD_FOLLOWUPS = o.leads ?? '0';
+  process.env.LRA_PARALLEL = parallel;
+  process.env.LRA_LEAD_FOLLOWUPS = o.leads ?? '0';
   const created = await (await fetch(base + '/api/runs', { method: 'POST', body: JSON.stringify({ task: 'How do studios use AI?', maxRounds: 1 }) })).json();
   return created.id as string;
 }
@@ -289,7 +289,7 @@ test('lead follow-ups: a lead both scouts know is searched once', async () => {
   assert.deepEqual(o.notes.map((n) => n.noteId), o.notes.map((_, i) => 'n' + String(i + 1).padStart(3, '0')));
 });
 
-test('WOA_PARALLEL=1: one request at a time, scout-a finishes its pages before scout-b starts', async () => {
+test('LRA_PARALLEL=1: one request at a time, scout-a finishes its pages before scout-b starts', async () => {
   delayOf = () => 3;
   const o = await full('1');
   assert.equal(o.run.reason, 'max_rounds');
@@ -318,7 +318,7 @@ test('stop: both lanes have a request in flight, the stop cancels them at once',
 test('the time limit cancels requests in flight too', async () => {
   install();
   delayOf = (system) => (system.includes('Role: scout') ? 'hold' : 0);
-  process.env.WOA_PARALLEL = '2';
+  process.env.LRA_PARALLEL = '2';
   const created = await (await fetch(base + '/api/runs', { method: 'POST', body: JSON.stringify({ task: 'How do studios use AI?', maxRounds: 1, maxMinutes: 0.02 }) })).json();
   const run = await finished(created.id, 5000);
   assert.equal(run.reason, 'max_time');

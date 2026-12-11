@@ -104,15 +104,15 @@ const idNum = (id: string) => Number(/\d+/.exec(id)?.[0] ?? 0);
 
 // ---------- configuration ----------
 
-/** WOA_HUMAN_NAME, default "You" (trimmed, at most 40 characters, no control characters) */
+/** LRA_HUMAN_NAME, default "You" (trimmed, at most 40 characters, no control characters) */
 export function humanName(env: Record<string, string | undefined> = process.env): string {
-  const n = String(env.WOA_HUMAN_NAME ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40).trim();
+  const n = String(env.LRA_HUMAN_NAME ?? '').replace(/[\u0000-\u001f]/g, '').trim().slice(0, 40).trim();
   return n || 'You';
 }
 
-/** Seconds the engine waits for the answers to the intake questions: explicit value, else WOA_INTAKE_WAIT, else 120 (0 for overnight). */
+/** Seconds the engine waits for the answers to the intake questions: explicit value, else LRA_INTAKE_WAIT, else 120 (0 for overnight). */
 export function intakeWaitDefault(depth: string | null | undefined, env: Record<string, string | undefined> = process.env): number {
-  const raw = env.WOA_INTAKE_WAIT;
+  const raw = env.LRA_INTAKE_WAIT;
   if (raw !== undefined && raw.trim() !== '') {
     const n = Number(raw);
     if (Number.isFinite(n)) return Math.min(MAX_INTAKE_WAIT_SEC, Math.max(0, n));

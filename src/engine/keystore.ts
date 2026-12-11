@@ -5,7 +5,7 @@
 //  - everywhere else, or when the Keychain call fails: a JSON file outside the project,
 //    ~/.config/local-research-agents/keys.json, mode 0600 in a 0700 directory.
 //
-// Tests inject their own store with setKeyStore(); WOA_KEYSTORE=file with WOA_KEYS_FILE=<path> forces the file backend.
+// Tests inject their own store with setKeyStore(); LRA_KEYSTORE=file with LRA_KEYS_FILE=<path> forces the file backend.
 
 import { spawn, execFile } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -25,17 +25,17 @@ export const KEYCHAIN_SERVICE_DEFAULT = 'local-research-agents';
 const SECURITY = '/usr/bin/security';
 
 function keychainService(): string {
-  const s = process.env.WOA_KEYCHAIN_SERVICE; // only for manual verification with a throw-away service name
+  const s = process.env.LRA_KEYCHAIN_SERVICE; // only for manual verification with a throw-away service name
   return s && /^[A-Za-z0-9._-]{1,80}$/.test(s) ? s : KEYCHAIN_SERVICE_DEFAULT;
 }
 
 /** Folder of the key file and of settings.json; never under the project. */
 export function configDir(): string {
-  if (process.env.WOA_KEYS_FILE) return dirname(process.env.WOA_KEYS_FILE);
+  if (process.env.LRA_KEYS_FILE) return dirname(process.env.LRA_KEYS_FILE);
   return join(homedir(), '.config', 'local-research-agents');
 }
 export function keysFile(): string {
-  return process.env.WOA_KEYS_FILE || join(configDir(), 'keys.json');
+  return process.env.LRA_KEYS_FILE || join(configDir(), 'keys.json');
 }
 
 function ensureDir(dir: string): void {
@@ -150,7 +150,7 @@ export class KeychainKeyStore implements KeyStore {
 export class DefaultKeyStore implements KeyStore {
   private file = new FileKeyStore();
   private chain = new KeychainKeyStore();
-  private useKeychain = process.platform === 'darwin' && process.env.WOA_KEYSTORE !== 'file' && !process.env.WOA_KEYS_FILE;
+  private useKeychain = process.platform === 'darwin' && process.env.LRA_KEYSTORE !== 'file' && !process.env.LRA_KEYS_FILE;
   async get(p: string): Promise<string | null> {
     if (this.useKeychain) {
       try {
@@ -188,6 +188,6 @@ export function setKeyStore(s?: KeyStore | null): void {
 export function getKeyStore(): KeyStore {
   if (store) return store;
   // `node --test` without an explicit key file: never touch the real Keychain or home directory
-  if (process.env.NODE_TEST_CONTEXT && !process.env.WOA_KEYS_FILE && !process.env.WOA_KEYSTORE) return (store = new MemoryKeyStore());
+  if (process.env.NODE_TEST_CONTEXT && !process.env.LRA_KEYS_FILE && !process.env.LRA_KEYSTORE) return (store = new MemoryKeyStore());
   return (store = new DefaultKeyStore());
 }

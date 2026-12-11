@@ -17,7 +17,7 @@ export const RUN_ID_RE = /^\d{8}-\d{6}-[0-9a-f]{4}$/;
 export const NOTE_ID_RE = /^n\d{3,}$/;
 
 export function runsRoot(): string {
-  return process.env.WOA_RUNS_DIR ? resolve(process.env.WOA_RUNS_DIR) : join(ROOT, 'runs');
+  return process.env.LRA_RUNS_DIR ? resolve(process.env.LRA_RUNS_DIR) : join(ROOT, 'runs');
 }
 export function webRoot(): string {
   return join(ROOT, 'web');

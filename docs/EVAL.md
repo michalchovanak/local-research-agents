@@ -64,7 +64,7 @@ together: it passes when the notes together support it. The result is the three 
 unreadable answers and failed calls, and the list of not-supported sentences with their note ids.
 
 The judge uses the project's own model client. `--judge-model <id>` and `--judge-provider <id>` choose it; without them the
-provider is the one chosen in the app and the model is `WOA_MODEL`. The first line of the output names the model that judges.
+provider is the one chosen in the app and the model is `LRA_MODEL`. The first line of the output names the model that judges.
 When it is the same model (and provider) that produced the run, a warning is printed: a model grades its own mistakes
 leniently, so read the shares as an upper bound. For a fair check use a different, preferably stronger model. A cloud provider
 receives the report sentences and note texts; choosing one is your decision, and the harness never picks one for you.

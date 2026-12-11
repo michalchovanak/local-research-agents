@@ -39,9 +39,9 @@ let dlState = { state: 'idle', id: null, percent: null, line: '', error: null };
 let dlTimer = 0;
 const LOAD_MS = Number(process.env.LOAD_MS) || 2000;
 const model = { busy: false, selected: LMS && MODELS[0] ? MODELS[0].key : null, loaded: LMS && MODELS[0] && !process.env.FIXTURE_UNLOADED ? [MODELS[0].key] : [] };
-// WOA_LOCAL_SERVER=splash (set by the real settings code when the Settings page saves it): a fake Splash. FIXTURE_SPLASH_DOWN=1 = not running.
+// LRA_LOCAL_SERVER=splash (set by the real settings code when the Settings page saves it): a fake Splash. FIXTURE_SPLASH_DOWN=1 = not running.
 const SPLASH_MODEL = 'unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M';
-const isSplash = () => process.env.WOA_LOCAL_SERVER === 'splash';
+const isSplash = () => process.env.LRA_LOCAL_SERVER === 'splash';
 const SPLASH_NO_CONTROL = 'Splash loads its model when you start it: splash serve --model <model>';
 const modelState = () => isSplash() ? ({
   server: 'splash', lmsAvailable: false, serverRunning: !process.env.FIXTURE_SPLASH_DOWN, busy: false,
@@ -71,10 +71,10 @@ const provStatus = (id) => {
   if (!d.cloud) return { id, label: d.label, cloud: false, configured: true, source: null, hint: '', envVar: null, keyUrl: '', acknowledged: true };
   return { id, label: d.label, cloud: true, configured: !!k, source: k ? k.source : null, hint: k ? '…' + k.last4 : '', envVar: k && k.source === 'env' ? d.env : null, keyUrl: d.keyUrl, acknowledged: provAck.has(id) };
 };
-// ---- settings: the real src/engine/settings.ts, on the file WOA_CONFIG names (use a scratch copy, never the real woa.config).
-// FIXTURE_LOCK=WOA_FOLLOWUPS,... pretends those variables are set in the environment (so those settings show as locked).
+// ---- settings: the real src/engine/settings.ts, on the file LRA_CONFIG names (use a scratch copy, never the real lra.config).
+// FIXTURE_LOCK=LRA_FOLLOWUPS,... pretends those variables are set in the environment (so those settings show as locked).
 async function settingsApi(req, res) {
-  if (!process.env.WOA_CONFIG) return json(res, 503, { error: 'the settings fixture needs WOA_CONFIG=<scratch file>' });
+  if (!process.env.LRA_CONFIG) return json(res, 503, { error: 'the settings fixture needs LRA_CONFIG=<scratch file>' });
   const st = await import('../src/engine/settings.ts');
   const runActive = runs.some((r) => r.meta.status === 'running');
   if (req.method === 'GET') return json(res, 200, { ...st.readSettings(st.defaultCtx(), true), runActive });
@@ -84,7 +84,7 @@ async function settingsApi(req, res) {
   try { return json(res, 200, { ...st.writeSettings(b.settings, st.defaultCtx(), true).snapshot, runActive }); }
   catch (e) { return json(res, e.status || 500, { error: e.message }); }
 }
-for (const k of (process.env.FIXTURE_LOCK || '').split(',').filter(Boolean)) process.env[k] ||= k === 'WOA_FOLLOWUPS' ? '1' : '2';
+for (const k of (process.env.FIXTURE_LOCK || '').split(',').filter(Boolean)) process.env[k] ||= k === 'LRA_FOLLOWUPS' ? '1' : '2';
 
 async function providersApi(req, res, parts) {
   if (parts.length === 0 && req.method === 'GET') return json(res, 200, { active: provActive, providers: Object.keys(CLOUD).map(provStatus) });
@@ -495,7 +495,7 @@ const server = http.createServer(async (req, res) => {
     return json(res, 200, { llmUrl: 'http://localhost:1234/v1', localServer: 'lmstudio', model: model.selected, provider: 'local', search: 'ddg', mockForced: false, llmReachable: process.env.FIXTURE_LLM_DOWN ? false : true });
   }
   if (parts[0] === 'providers') return providersApi(req, res, parts.slice(1));
-  if (parts[0] === 'settings' && parts.length === 1) return settingsApi(req, res); // the real settings code on a scratch WOA_CONFIG (see settingsApi)
+  if (parts[0] === 'settings' && parts.length === 1) return settingsApi(req, res); // the real settings code on a scratch LRA_CONFIG (see settingsApi)
   if (parts[0] === 'services' && req.method === 'GET') {
     const managed = !!process.env.FIXTURE_MANAGED;
     return json(res, 200, { managed, phase: 'ready', runActive: runs.some((r) => r.meta.status === 'running'), model: { state: 'ready', detail: '' }, search: { provider: 'ddg', state: managed ? 'unavailable' : 'ready', detail: managed ? 'SearXNG container not running; using DuckDuckGo' : '' } });

@@ -21,7 +21,7 @@ function arg(name: string, def: string): string {
   return i >= 0 && process.argv[i + 1] ? process.argv[i + 1] : def;
 }
 
-const lms = process.env.WOA_LMS_BIN || (existsSync(join(homedir(), '.lmstudio', 'bin', 'lms')) ? join(homedir(), '.lmstudio', 'bin', 'lms') : 'lms');
+const lms = process.env.LRA_LMS_BIN || (existsSync(join(homedir(), '.lmstudio', 'bin', 'lms')) ? join(homedir(), '.lmstudio', 'bin', 'lms') : 'lms');
 const reps = Math.max(1, Math.min(5, Math.floor(Number(arg('reps', '2'))) || 2));
 const levels = arg('levels', '1,2,4').split(',').map((x) => Math.floor(Number(x))).filter((n) => n >= 1 && n <= 8);
 const outTokens = Math.max(50, Math.min(2000, Math.floor(Number(arg('tokens', '400'))) || 400));
@@ -113,7 +113,7 @@ async function main(): Promise<void> {
   try {
     loaded = await loadedModels();
   } catch (e) {
-    return fail((e as Error).message + '. Is LM Studio running and `lms` on the path (WOA_LMS_BIN)?');
+    return fail((e as Error).message + '. Is LM Studio running and `lms` on the path (LRA_LMS_BIN)?');
   }
   if (!loaded.length) fail('no model is loaded. Load one in LM Studio first; this script never loads or unloads models.');
   const want = arg('model', '');

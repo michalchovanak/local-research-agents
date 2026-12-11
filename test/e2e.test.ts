@@ -6,11 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_MOCK_SPEED = '0.01';
-process.env.WOA_LLM_URL = 'http://127.0.0.1:1/v1'; // nothing listens here
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-delete process.env.WOA_MODEL;
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_MOCK_SPEED = '0.01';
+process.env.LRA_LLM_URL = 'http://127.0.0.1:1/v1'; // nothing listens here
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+delete process.env.LRA_MODEL;
 
 const { startServer } = await import('../src/server.ts');
 let server: http.Server;
@@ -241,11 +241,11 @@ test('full mock run: events, SSE, notes, report, 409, stop', async () => {
   assert.equal((await waitFinished(third.id)).reason, 'max_rounds');
 });
 
-test('real run without a model is refused; with WOA_MODEL but an unreachable LLM it fails cleanly', async () => {
+test('real run without a model is refused; with LRA_MODEL but an unreachable LLM it fails cleanly', async () => {
   const refused = await post('/api/runs', { task: 'needs a model' });
   assert.equal(refused.status, 409);
   assert.equal(refused.json().error, 'no model loaded');
-  process.env.WOA_MODEL = 'some-model';
+  process.env.LRA_MODEL = 'some-model';
   try {
     const r = (await post('/api/runs', { task: 'needs a model' })).json();
     const fin = await waitFinished(r.id);
@@ -255,6 +255,6 @@ test('real run without a model is refused; with WOA_MODEL but an unreachable LLM
     assert.equal(ev.at(-1).type, 'run.finished');
     assert.match(ev.at(-1).data.message, /unreachable/i);
   } finally {
-    delete process.env.WOA_MODEL;
+    delete process.env.LRA_MODEL;
   }
 });

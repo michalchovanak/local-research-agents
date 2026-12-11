@@ -6,10 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-rec-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_MOCK_SPEED = '1';
-delete process.env.WOA_MODEL;
-delete process.env.WOA_MOCK;
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_MOCK_SPEED = '1';
+delete process.env.LRA_MODEL;
+delete process.env.LRA_MOCK;
 
 const lms = await import('../src/engine/lms.ts');
 const hwm = await import('../src/engine/hardware.ts');

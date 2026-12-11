@@ -17,8 +17,8 @@ export const SOURCE_LENSES: Record<ExtraSource, string[]> = {
   hn: ['technology', 'practice'],
 };
 
-/** Sources enabled by WOA_EXTRA_SOURCES (comma separated; default "arxiv,openalex,hn"; "none" disables all). */
-export function enabledSources(env: string | undefined = process.env.WOA_EXTRA_SOURCES): ExtraSource[] {
+/** Sources enabled by LRA_EXTRA_SOURCES (comma separated; default "arxiv,openalex,hn"; "none" disables all). */
+export function enabledSources(env: string | undefined = process.env.LRA_EXTRA_SOURCES): ExtraSource[] {
   if (env === undefined || !env.trim()) return [...EXTRA_SOURCES];
   const want = env.toLowerCase().split(/[\s,]+/).filter(Boolean);
   if (want.includes('none')) return [];

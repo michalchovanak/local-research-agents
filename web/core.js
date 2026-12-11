@@ -159,7 +159,7 @@ export const LOCAL_SERVERS = {
 };
 /** The local model server in use. The Settings value first, then what the server reports. */
 export const localServerId = () => {
-  const s = store.settings && store.settings.settings && store.settings.settings.WOA_LOCAL_SERVER;
+  const s = store.settings && store.settings.settings && store.settings.settings.LRA_LOCAL_SERVER;
   const v = (s && s.value) || (store.modelState && store.modelState.server) || (store.config && store.config.localServer);
   return Object.hasOwn(LOCAL_SERVERS, v) ? v : 'lmstudio';
 };

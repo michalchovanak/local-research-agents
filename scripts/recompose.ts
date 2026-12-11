@@ -5,8 +5,8 @@
 //
 //   node scripts/recompose.ts <runId> [--mock]
 //
-// Model: WOA_MODEL (environment or woa.config), else the model the run used. The mock provider is used with --mock,
-// WOA_MOCK=1, or when the run itself was a mock run.
+// Model: LRA_MODEL (environment or lra.config), else the model the run used. The mock provider is used with --mock,
+// LRA_MOCK=1, or when the run itself was a mock run.
 
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -83,10 +83,10 @@ export async function recompose(runId: string, o: { mock?: boolean; provider?: P
 
   let p = o.provider;
   if (!p) {
-    if (o.mock || run.mock || process.env.WOA_MOCK === '1') p = createMockProvider();
+    if (o.mock || run.mock || process.env.LRA_MOCK === '1') p = createMockProvider();
     else {
-      const model = (process.env.WOA_MODEL || '').trim() || run.model;
-      if (!model) throw new Error('no model: set WOA_MODEL (or woa.config)');
+      const model = (process.env.LRA_MODEL || '').trim() || run.model;
+      if (!model) throw new Error('no model: set LRA_MODEL (or lra.config)');
       if (!(await probeModels(5000)).reachable) throw new Error(`LLM unreachable at ${llmUrl()}`);
       log(`model: ${model}`);
       p = createLlmProvider(model);
@@ -112,7 +112,7 @@ async function main(): Promise<void> {
     console.error('usage: node scripts/recompose.ts <runId> [--mock]');
     process.exit(2);
   }
-  loadConfigFile(process.env.WOA_CONFIG || resolve(dirname(fileURLToPath(import.meta.url)), '..', 'woa.config'));
+  loadConfigFile(process.env.LRA_CONFIG || resolve(dirname(fileURLToPath(import.meta.url)), '..', 'lra.config'));
   const r = await recompose(runId, { mock: args.includes('--mock'), log: (s) => console.error(`woa: ${s}`) });
   console.log(`${r.file}\n${r.chars} characters, ${r.usableNotes} usable notes, title: ${r.title}`);
 }

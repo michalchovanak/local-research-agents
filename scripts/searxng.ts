@@ -1,7 +1,7 @@
 // Sets up the local SearXNG search container in one step:   npm run searxng
 //
 // It writes searxng/settings.yml (once, with a fresh secret key; an existing file is never changed), creates the container
-// if there is none, starts it if it is stopped, waits until it answers a search, and notes the address in woa.config so
+// if there is none, starts it if it is stopped, waits until it answers a search, and notes the address in lra.config so
 // the app uses it. Running it again is safe. To undo it:   npm run searxng -- remove
 //
 // Needs Docker or OrbStack. The app itself still never creates a container: this script is the one place that does.
@@ -105,12 +105,12 @@ async function main(): Promise<number> {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
   const cfgFile = configPath();
   const cfg = existsSync(cfgFile) ? parseConfig(readFileSync(cfgFile, 'utf8')) : {};
-  const name = process.env.WOA_SEARXNG_CONTAINER || cfg.WOA_SEARXNG_CONTAINER || 'woa-searxng';
-  const url = (process.env.WOA_SEARXNG_URL || cfg.WOA_SEARXNG_URL || DEFAULT_URL).replace(/\/+$/, '');
-  const dir = resolve(process.env.WOA_SEARXNG_DIR || join(root, 'searxng'));
+  const name = process.env.LRA_SEARXNG_CONTAINER || cfg.LRA_SEARXNG_CONTAINER || 'lra-searxng';
+  const url = (process.env.LRA_SEARXNG_URL || cfg.LRA_SEARXNG_URL || DEFAULT_URL).replace(/\/+$/, '');
+  const dir = resolve(process.env.LRA_SEARXNG_DIR || join(root, 'searxng'));
   const target = publishTarget(url);
   if (!NAME_RE.test(name)) { say(`"${name}" is not a valid container name.`); return 1; }
-  if (!target) { say(`WOA_SEARXNG_URL must be an http address on this computer with a port, like ${DEFAULT_URL} (it is ${url}).`); return 1; }
+  if (!target) { say(`LRA_SEARXNG_URL must be an http address on this computer with a port, like ${DEFAULT_URL} (it is ${url}).`); return 1; }
 
   let state = await containerState(name);
   if (state === 'no-docker') { say('Docker was not found. Install Docker Desktop or OrbStack, start it, and run this again.\nWithout it the app searches through DuckDuckGo, which needs nothing set up.'); return 1; }
@@ -133,7 +133,7 @@ async function main(): Promise<number> {
     } catch (e) {
       const text = String((e as { stderr?: string }).stderr || (e as Error).message).trim().split('\n').pop();
       say(`Docker could not create the container: ${text}`);
-      if (/port is already allocated|address already in use/i.test(String(text))) say(`Port ${target.port} is taken. Choose another, for example: WOA_SEARXNG_URL=http://127.0.0.1:8898 npm run searxng`);
+      if (/port is already allocated|address already in use/i.test(String(text))) say(`Port ${target.port} is taken. Choose another, for example: LRA_SEARXNG_URL=http://127.0.0.1:8898 npm run searxng`);
       await docker(['rm', '-f', name]).catch(() => {});
       return 1;
     }
@@ -152,14 +152,14 @@ async function main(): Promise<number> {
   state = await containerState(name);
   if (!up) {
     say(state === 'running'
-      ? `The container runs but ${url} does not answer a JSON search. If it was created on another port, set WOA_SEARXNG_URL to that address. Its log: docker logs ${name}`
+      ? `The container runs but ${url} does not answer a JSON search. If it was created on another port, set LRA_SEARXNG_URL to that address. Its log: docker logs ${name}`
       : `The container stopped. Its log: docker logs ${name}`);
     return 1;
   }
 
-  // note the address where the app reads it (the macOS app and any start with WOA_CONFIG); other lines of the file are kept
-  const updates: Record<string, string> = { WOA_SEARCH: 'searxng', WOA_SEARXNG_URL: url };
-  if (name !== 'woa-searxng') updates.WOA_SEARXNG_CONTAINER = name;
+  // note the address where the app reads it (the macOS app and any start with LRA_CONFIG); other lines of the file are kept
+  const updates: Record<string, string> = { LRA_SEARCH: 'searxng', LRA_SEARXNG_URL: url };
+  if (name !== 'lra-searxng') updates.LRA_SEARXNG_CONTAINER = name;
   const before = existsSync(cfgFile) ? readFileSync(cfgFile, 'utf8') : '';
   const after = updateConfigText(before, updates);
   if (after !== before) writeConfigFile(cfgFile, after);
@@ -169,7 +169,7 @@ async function main(): Promise<number> {
   say('The macOS app uses it from its next start. It starts and stops the container for you, and uses DuckDuckGo when Docker is off.');
   say('From a terminal, start the tool with:');
   say('');
-  say(`  WOA_SEARCH=searxng WOA_SEARXNG_URL=${url} npm start`);
+  say(`  LRA_SEARCH=searxng LRA_SEARXNG_URL=${url} npm start`);
   say('');
   say(`Started that way the container must be running: docker start ${name}`);
   return 0;

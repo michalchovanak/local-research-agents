@@ -237,7 +237,7 @@ async function loop(ctx: RunCtx, p: Provider): Promise<FinishReason> {
 
     // 2. internet
     const assignments = splitForScouts(questions);
-    // the scouts are two lanes (WOA_PARALLEL=1: one after the other, as before); summaries come back in assignment order
+    // the scouts are two lanes (LRA_PARALLEL=1: one after the other, as before); summaries come back in assignment order
     const par = parallelism();
     const told = new Set<string>();
     const tell = (agent: string, summary: string) => {
@@ -437,9 +437,9 @@ async function execute(h: RunHandle): Promise<void> {
       startupError = 'no model loaded';
     } else if (!(await probeModels(5000)).reachable) {
       startupError = localServer() === 'splash'
-        ? `LLM unreachable at ${llmUrl()}. Splash is not running. Start it in Terminal with \`splash serve --model <model>\`, or set WOA_LLM_URL.`
+        ? `LLM unreachable at ${llmUrl()}. Splash is not running. Start it in Terminal with \`splash serve --model <model>\`, or set LRA_LLM_URL.`
         : localServerManaged()
-          ? `LLM unreachable at ${llmUrl()}. Start LM Studio's server or set WOA_LLM_URL.`
+          ? `LLM unreachable at ${llmUrl()}. Start LM Studio's server or set LRA_LLM_URL.`
           : `LLM unreachable at ${llmUrl()}. ${notRunningMessage(localServer())}`;
     } else {
       provider = createLlmProvider(run.model);
@@ -452,7 +452,7 @@ async function execute(h: RunHandle): Promise<void> {
     mock: run.mock,
     model: run.model,
     provider: run.mock ? 'mock' : run.provider ?? 'local',
-    agents: namedAgents(AGENTS, process.env.WOA_AGENT_NAMES),
+    agents: namedAgents(AGENTS, process.env.LRA_AGENT_NAMES),
     parallel: parallelism(),
     human: { id: HUMAN_ID, name: humanName() },
     ...(run.intakeWaitSec ? { intakeWaitSec: run.intakeWaitSec } : {}),
@@ -481,7 +481,7 @@ async function execute(h: RunHandle): Promise<void> {
 }
 
 export function startRun(o: { model?: string; provider?: string; task: string; maxRounds: number; maxMinutes: number; mock: boolean; depth?: DepthPreset | null; context?: string | null; intakeWaitSec?: number; continuedFrom?: string; focus?: Focus | null }): RunHandle {
-  const mock = o.mock || process.env.WOA_MOCK === '1';
+  const mock = o.mock || process.env.LRA_MOCK === '1';
   const h = createRun({
     task: o.task,
     maxRounds: o.maxRounds,

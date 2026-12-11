@@ -12,7 +12,7 @@ export interface LocalServerDef {
   label: string;
   /** the app controls it through a CLI (only LM Studio) */
   managed: boolean;
-  /** base URL of its OpenAI-compatible API when WOA_LLM_URL is not set */
+  /** base URL of its OpenAI-compatible API when LRA_LLM_URL is not set */
   defaultUrl: string;
   /** what the person types in a terminal to start it ('' when there is no one command) */
   startCommand: string;
@@ -26,19 +26,19 @@ export const LOCAL_SERVER_DEFS: Record<LocalServer, LocalServerDef> = {
   ollama: { label: 'Ollama', managed: false, defaultUrl: 'http://localhost:11434/v1', startCommand: 'ollama serve' },
   llamacpp: { label: 'llama.cpp', managed: false, defaultUrl: 'http://localhost:8080/v1', startCommand: 'llama-server -m <model.gguf> -c 32768' },
   splash: { label: 'Splash', managed: false, defaultUrl: 'http://localhost:8000/v1', startCommand: SPLASH_START_COMMAND },
-  // any other OpenAI-compatible server: the address comes from WOA_LLM_URL (the default is only a placeholder until it is set)
+  // any other OpenAI-compatible server: the address comes from LRA_LLM_URL (the default is only a placeholder until it is set)
   custom: { label: 'Other server', managed: false, defaultUrl: 'http://localhost:8000/v1', startCommand: '' },
 };
 export const LOCAL_SERVERS = Object.keys(LOCAL_SERVER_DEFS) as readonly LocalServer[];
 export const LOCAL_SERVER_LABEL = Object.fromEntries(LOCAL_SERVERS.map((s) => [s, LOCAL_SERVER_DEFS[s].label])) as Record<LocalServer, string>;
 export const isLocalServer = (v: unknown): v is LocalServer => typeof v === 'string' && Object.hasOwn(LOCAL_SERVER_DEFS, v);
 
-/** The selected server from WOA_LOCAL_SERVER; anything else (or unset) is LM Studio. */
+/** The selected server from LRA_LOCAL_SERVER; anything else (or unset) is LM Studio. */
 export function parseLocalServer(raw: string | undefined | null): LocalServer {
   const v = String(raw ?? '').trim().toLowerCase();
   return isLocalServer(v) ? v : 'lmstudio';
 }
-export const localServer = (env: NodeJS.ProcessEnv = process.env): LocalServer => parseLocalServer(env.WOA_LOCAL_SERVER);
+export const localServer = (env: NodeJS.ProcessEnv = process.env): LocalServer => parseLocalServer(env.LRA_LOCAL_SERVER);
 /** True when the app controls the selected server itself (LM Studio); false when it only talks to it. */
 export const localServerManaged = (env: NodeJS.ProcessEnv = process.env): boolean => LOCAL_SERVER_DEFS[localServer(env)].managed;
 
@@ -48,14 +48,14 @@ export function splashPort(env: NodeJS.ProcessEnv = process.env): number {
   return Number.isInteger(n) && n >= 1 && n <= 65535 ? n : 8000;
 }
 
-/** The address of a server when WOA_LLM_URL is not set. */
+/** The address of a server when LRA_LLM_URL is not set. */
 export function defaultBaseUrl(server: LocalServer, env: NodeJS.ProcessEnv = process.env): string {
   return server === 'splash' ? `http://localhost:${splashPort(env)}/v1` : LOCAL_SERVER_DEFS[server].defaultUrl;
 }
 
-/** Base URL of the local server's OpenAI-compatible API: WOA_LLM_URL wins, else the default of the selected server. */
+/** Base URL of the local server's OpenAI-compatible API: LRA_LLM_URL wins, else the default of the selected server. */
 export function localBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
-  const url = (env.WOA_LLM_URL || '').trim();
+  const url = (env.LRA_LLM_URL || '').trim();
   return (url || defaultBaseUrl(localServer(env), env)).replace(/\/+$/, '');
 }
 

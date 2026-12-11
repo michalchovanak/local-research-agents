@@ -101,5 +101,5 @@ test('npm run searxng: the settings file, the address and the docker arguments',
   assert.deepEqual(sx.publishTarget('http://localhost:8898/'), { host: '127.0.0.1', port: 8898 });
   for (const bad of ['http://0.0.0.0:8899', 'http://192.168.1.5:8899', 'https://127.0.0.1:8899', 'nope']) assert.equal(sx.publishTarget(bad), null, bad);
   // published on this computer only, never on every interface
-  assert.deepEqual(sx.runArgs('woa-searxng', { host: '127.0.0.1', port: 8899 }, '/p/searxng'), ['run', '-d', '--name', 'woa-searxng', '--restart', 'no', '-p', '127.0.0.1:8899:8080', '-v', '/p/searxng:/etc/searxng', 'searxng/searxng:latest']);
+  assert.deepEqual(sx.runArgs('lra-searxng', { host: '127.0.0.1', port: 8899 }, '/p/searxng'), ['run', '-d', '--name', 'lra-searxng', '--restart', 'no', '-p', '127.0.0.1:8899:8080', '-v', '/p/searxng:/etc/searxng', 'searxng/searxng:latest']);
 });

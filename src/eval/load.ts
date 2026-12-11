@@ -71,7 +71,7 @@ export function loadRunDir(dir: string, o: { reportFile?: string } = {}): RunDat
   return { id: run.id || dir.split('/').pop() || '', dir, run, events, notes, factIds, report, reportFile };
 }
 
-/** Loads run `id` from the runs folder (WOA_RUNS_DIR or ./runs), or from `runsDir` when given. */
+/** Loads run `id` from the runs folder (LRA_RUNS_DIR or ./runs), or from `runsDir` when given. */
 export function loadRun(id: string, o: { runsDir?: string; reportFile?: string } = {}): RunData {
   if (!RUN_ID_RE.test(id)) throw new Error(`not a run id: ${id}`);
   return loadRunDir(join(o.runsDir ?? runsRoot(), id), o);

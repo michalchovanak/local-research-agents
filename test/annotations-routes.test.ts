@@ -8,10 +8,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-annot-'));
-process.env.WOA_RUNS_DIR = dir;
-process.env.WOA_LLM_URL = 'http://127.0.0.1:1/v1';
-process.env.WOA_LMS_BIN = '/nonexistent/lms';
-delete process.env.WOA_MODEL;
+process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_LLM_URL = 'http://127.0.0.1:1/v1';
+process.env.LRA_LMS_BIN = '/nonexistent/lms';
+delete process.env.LRA_MODEL;
 
 const { startServer } = await import('../src/server.ts');
 const { createRun, writeReport } = await import('../src/engine/store.ts');

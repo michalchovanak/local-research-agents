@@ -8,11 +8,11 @@ import { wrapUntrusted } from './roles.ts';
 import type { Question } from './types.ts';
 import type { SearchResult } from './tools.ts';
 
-/** pages fetched and read per question (env WOA_PAGES_PER_QUESTION) */
+/** pages fetched and read per question (env LRA_PAGES_PER_QUESTION) */
 export const PAGES_PER_QUESTION = 4;
-/** search queries per question (env WOA_QUERIES_PER_QUESTION) */
+/** search queries per question (env LRA_QUERIES_PER_QUESTION) */
 export const QUERIES_PER_QUESTION = 3;
-/** lead follow-ups per scout and round, each 1 search + up to PAGES_PER_LEAD pages (env WOA_LEAD_FOLLOWUPS) */
+/** lead follow-ups per scout and round, each 1 search + up to PAGES_PER_LEAD pages (env LRA_LEAD_FOLLOWUPS) */
 export const LEAD_FOLLOWUPS = 2;
 export const PAGES_PER_LEAD = 2;
 /** candidates kept after merging and filtering the search results of one question */
@@ -35,12 +35,12 @@ export interface HarvestConfig {
   leads: number;
 }
 
-/** The constants above, overridden by WOA_PAGES_PER_QUESTION, WOA_QUERIES_PER_QUESTION and WOA_LEAD_FOLLOWUPS (read on every call). */
+/** The constants above, overridden by LRA_PAGES_PER_QUESTION, LRA_QUERIES_PER_QUESTION and LRA_LEAD_FOLLOWUPS (read on every call). */
 export function harvestConfig(env: Record<string, string | undefined> = process.env): HarvestConfig {
   return {
-    pages: envInt('WOA_PAGES_PER_QUESTION', PAGES_PER_QUESTION, 1, 15, env),
-    queries: envInt('WOA_QUERIES_PER_QUESTION', QUERIES_PER_QUESTION, 1, 6, env),
-    leads: envInt('WOA_LEAD_FOLLOWUPS', LEAD_FOLLOWUPS, 0, 6, env),
+    pages: envInt('LRA_PAGES_PER_QUESTION', PAGES_PER_QUESTION, 1, 15, env),
+    queries: envInt('LRA_QUERIES_PER_QUESTION', QUERIES_PER_QUESTION, 1, 6, env),
+    leads: envInt('LRA_LEAD_FOLLOWUPS', LEAD_FOLLOWUPS, 0, 6, env),
   };
 }
 
