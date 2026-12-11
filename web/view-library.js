@@ -237,6 +237,7 @@ function row(r, reports) {
   } else {
     g.append(iconLink('doc', 'View the log of: ' + title, open.getAttribute('href')));
   }
+  if (r.status !== 'running' && r.task) g.append(iconLink('again', 'Start again with this task: ' + title, '#/new/' + encodeURIComponent(r.id)));
   if (r.status !== 'running') {
     const del = iconBtn('trash', 'Delete: ' + title, () => remove(r, del));
     del.classList.add('iconbtn--danger');

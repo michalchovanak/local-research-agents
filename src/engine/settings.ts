@@ -16,6 +16,7 @@ import { MAX_INTAKE_WAIT_SEC, humanName, intakeWaitDefault } from './human.ts';
 import { LOCAL_SERVERS, normalizeBaseUrl, parseLocalServer } from './local-server.ts';
 import { EXTRA_SOURCES, enabledSources } from './sources.ts';
 import { AGENTS } from './types.ts';
+import { MAX_TOKENS_MAX, MAX_TOKENS_MIN, TEMPERATURE_MAX, maxTokensSetting, temperatureSetting } from './inference.ts';
 
 export type Apply = 'next-run' | 'restart';
 type Env = Record<string, string | undefined>;
@@ -149,6 +150,20 @@ const DEFS: Def[] = [
     check: (i, cur: string[]) => (typeof i === 'boolean' ? { ok: true, value: i ? (cur.length ? cur : [...EXTRA_SOURCES]) : [] } : { ok: false, error: 'extra sources must be true or false' }),
     toRaw: (v: string[]) => (v.length === EXTRA_SOURCES.length ? null : v.length ? v.join(',') : 'none'),
   } satisfies Def<string[]> as Def,
+  {
+    // null = not set: the engine's own temperature for each kind of work applies
+    key: 'LRA_TEMPERATURE', apply: 'next-run', default: null,
+    fromRaw: (raw) => temperatureSetting({ LRA_TEMPERATURE: raw }),
+    check: (i) => (typeof i === 'number' && Number.isFinite(i) && i >= 0 && i <= TEMPERATURE_MAX ? { ok: true, value: Math.round(i * 100) / 100 } : { ok: false, error: `the temperature must be a number from 0 to ${TEMPERATURE_MAX}, or empty` }),
+    toRaw: (v) => (v === null ? null : String(v)),
+  } satisfies Def<number | null> as Def,
+  {
+    // null = not set: a reply is capped only where the engine caps it
+    key: 'LRA_MAX_REPLY', apply: 'next-run', default: null,
+    fromRaw: (raw) => maxTokensSetting({ LRA_MAX_REPLY: raw }),
+    check: (i) => (typeof i === 'number' && Number.isInteger(i) && i >= MAX_TOKENS_MIN && i <= MAX_TOKENS_MAX ? { ok: true, value: i } : { ok: false, error: `the longest reply must be a whole number of tokens from ${MAX_TOKENS_MIN} to ${MAX_TOKENS_MAX}, or empty` }),
+    toRaw: (v) => (v === null ? null : String(v)),
+  } satisfies Def<number | null> as Def,
 ];
 
 export const SETTING_KEYS = DEFS.map((d) => d.key) as string[];
@@ -209,7 +224,7 @@ export interface SettingState {
 export interface SettingsSnapshot {
   file: { name: string; exists: boolean; /** the file is read at start-up and at the start of each run */ read: boolean };
   agents: { id: string; role: string; defaultName: string }[];
-  limits: { agentName: number; humanName: number; intakeWait: number };
+  limits: { agentName: number; humanName: number; intakeWait: number; temperatureMax: number; maxTokensMin: number; maxTokensMax: number };
   settings: Record<string, SettingState>;
 }
 
@@ -239,7 +254,7 @@ export function readSettings(ctx: SettingsCtx = defaultCtx(), fileRead = false):
   return {
     file: { name: basename(ctx.path), exists: existsSync(ctx.path), read: fileRead },
     agents: AGENTS.map((a) => ({ id: a.id, role: a.role, defaultName: a.name })),
-    limits: { agentName: MAX_AGENT_NAME, humanName: MAX_HUMAN_NAME, intakeWait: MAX_INTAKE_WAIT_SEC },
+    limits: { agentName: MAX_AGENT_NAME, humanName: MAX_HUMAN_NAME, intakeWait: MAX_INTAKE_WAIT_SEC, temperatureMax: TEMPERATURE_MAX, maxTokensMin: MAX_TOKENS_MIN, maxTokensMax: MAX_TOKENS_MAX },
     settings,
   };
 }

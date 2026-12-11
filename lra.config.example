@@ -4,7 +4,7 @@
 # Most of the settings below can also be changed on the Settings page of the app. The page writes to this file (keeping your
 # comments and other lines) and shows a setting as locked when the same variable is set in the environment. Never put an API
 # key here. Applies from the next run (no restart): LRA_AGENT_NAMES, LRA_PARALLEL, LRA_FOLLOWUPS, LRA_MODERATOR, LRA_HUMAN_NAME,
-# LRA_INTAKE_WAIT, LRA_EXTRA_SOURCES, LRA_LOCAL_SERVER, LRA_LLM_URL, LRA_LOCAL_MODEL. Needs a restart: LRA_SEARCH, LRA_SEARXNG_URL, LRA_SEARXNG_CONTAINER, LRA_MODEL, LRA_PROVIDER.
+# LRA_INTAKE_WAIT, LRA_EXTRA_SOURCES, LRA_LOCAL_SERVER, LRA_LLM_URL, LRA_LOCAL_MODEL, LRA_TEMPERATURE, LRA_MAX_REPLY. Needs a restart: LRA_SEARCH, LRA_SEARXNG_URL, LRA_SEARXNG_CONTAINER, LRA_MODEL, LRA_PROVIDER.
 # Without a lra.config nothing is loaded for you: you pick a model in the page.
 
 # Local model server: "lmstudio" (default), "ollama", "llamacpp", "splash" or "custom" (any OpenAI-compatible server).
@@ -15,6 +15,13 @@
 # LRA_LLM_URL=http://localhost:11434/v1
 # The model to use on a server that lists several (Ollama, llama.cpp, custom). Splash serves one model and ignores this.
 # LRA_LOCAL_MODEL=qwen3:30b
+
+# Inference parameters, both optional and for every model call (local or cloud).
+# LRA_TEMPERATURE: one temperature from 0 to 2. Unset, the team uses its own: 0.2 for checking and planning, 0.3 to 0.4 for
+# writing. Set it only if your model recommends one. LRA_MAX_REPLY: the most tokens in one reply, 256 to 200000; a low number
+# cuts replies short. The context window and other sampling options are set where you start the model server.
+# LRA_TEMPERATURE=0.7
+# LRA_MAX_REPLY=8000
 
 # Model to load at startup (an LM Studio model key, see `lms ls`). The app unloads it again when you quit,
 # but only if the app itself loaded it (a model that was already loaded is left alone).

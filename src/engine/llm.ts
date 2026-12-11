@@ -7,6 +7,7 @@ import https from 'node:https';
 import { extractJson } from './json.ts';
 import { cloudChat, parseOpenAi } from './cloud.ts';
 import { localBaseUrl } from './local-server.ts';
+import { withInference } from './inference.ts';
 
 export interface ToolCall {
   id: string;
@@ -153,6 +154,7 @@ export async function chat(o: {
   /** which provider answers: 'local' (default, the OpenAI-compatible local server: LM Studio or Splash) or a cloud provider id */
   provider?: string;
 }): Promise<ChatResult> {
+  o = withInference(o); // the person's temperature and reply cap, when set (Settings > Model)
   if (o.provider && o.provider !== 'local') return cloudChat({ ...o, provider: o.provider });
   const body: Record<string, unknown> = {
     model: o.model,

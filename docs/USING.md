@@ -20,6 +20,12 @@ The **New research** form holds only what you decide for one run:
 - **Depth**, and under **Advanced** the number of rounds, the minutes and how long the team waits
   for your answers.
 
+To run an earlier task again, use **Start again**: it is in each row of the library, under the task
+on a report, and at the end of a run that stopped early or failed. It opens this form with that
+run's task, context, depth, focus and its own rounds and minutes filled in. Nothing starts until you
+press **Start**, so you can change the task first. How long the team waits for your answers and the
+mock switch are not copied.
+
 ## Working with the team
 
 - **At the start:** the editor may ask a few questions whose answers would change the result, each
@@ -76,6 +82,10 @@ engine). The page has four sections:
 - **Model**: where the model runs (this computer, OpenAI, Gemini or Claude) and which model. On
   this computer: LM Studio or Splash, the model to load, Connect and Disconnect, and the model
   recommended for your Mac. In the cloud: add, replace or remove your API key and choose a model.
+  Two optional fields apply to every model call, local or cloud. **Temperature**: leave it empty and
+  the team uses its own (low for checking and planning, a little higher for writing); set a number
+  only if your model recommends one. **Longest reply**: the most tokens the model may write in one
+  reply; a low number cuts replies short. The context window stays where you start the model server.
 - **Search**: the engine (SearXNG or DuckDuckGo) and whether arXiv, OpenAlex and Hacker News are
   searched too.
 - **Team**: the names of the six agents, your name, and how long the team waits for your answers.

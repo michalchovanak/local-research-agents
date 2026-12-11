@@ -403,6 +403,7 @@ select {
 .popup { width: auto; min-width: 150px; max-width: 100%; padding-left: 14px; border-radius: var(--r-full); background-color: var(--ctl); }
 .popup:hover { background-color: var(--ctl-hover); }
 input.field-in { width: 220px; max-width: 100%; border-radius: var(--r-full); padding-inline: 14px; }
+input.field-in--num { width: 140px; font-variant-numeric: tabular-nums; }
 .row--wide input.field-in { width: 300px; }
 select:disabled, input:disabled, textarea:disabled { opacity: 0.55; }
 textarea { resize: vertical; }
@@ -763,6 +764,9 @@ button.step-title:hover .step-title-text { text-decoration: underline; text-deco
 .reader-title { margin-top: 18px; max-width: 24em; overflow-wrap: anywhere; }
 .meta-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-top: 14px; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
 .task-line { overflow-wrap: anywhere; margin-top: 12px; max-width: 70ch; color: var(--text-secondary); line-height: 1.5; }
+.task-again { margin-top: 8px; font-size: var(--fs-ui); }
+.task-again .textlink { gap: 5px; }
+@media print { .task-again { display: none; } }
 .task-key { display: inline-block; margin-right: 8px; padding: 1px 8px; border-radius: var(--r-full); background: var(--ctl); font-size: var(--fs-caption); font-weight: 500; }
 .reader-bar { position: sticky; top: var(--sticky-top); z-index: 6; display: flex; align-items: center; gap: 12px; margin: 22px 0 10px; pointer-events: none; }
 .reader-bar > * { pointer-events: auto; }
@@ -1075,7 +1079,7 @@ html[data-shell="mac"] .side-inner { padding: 52px 12px 12px; border-radius: 18p
 
 /* ---------- print: light paper, no chrome, citations kept ---------- */
 @media print {
-  :root { color-scheme: light; --text: #000; --text-secondary: #444; --surface: #fff; --separator: rgb(0 0 0 / 0.2); --accent-ink: #000; --orange-bg: #f1f1f1; --surface-2: #f4f4f4; --ctl: #eee; }
+  :root { color-scheme: light; --text: #000; --text-secondary: #444; --surface: #fff; --separator: rgb(0 0 0 / 0.2); --accent-ink: #000; --orange-bg: #f1f1f1; --surface-2: #f4f4f4; --ctl: #eee; --glass-solid: #fff; }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   html, body { height: auto; overflow: visible; background: #fff; color: #000; }
   .side, .skip, .back, .reader-bar, .toc, #panel-root, #announce, .badge, #confirm, .stopped { display: none !important; }

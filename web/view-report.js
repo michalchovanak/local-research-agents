@@ -131,6 +131,12 @@ function render(sectionSlug) {
     t.append(h('span', 'task-key', 'Task'), run.task);
     head.append(t);
   }
+  if (run.task && run.task.trim()) {
+    // opens New research with this run's task, context and settings filled in; nothing starts by itself
+    const again = h('p', 'task-again');
+    again.append(link('Start again with this task', '#/new/' + encodeURIComponent(id), 'textlink', 'again'));
+    head.append(again);
+  }
 
   // floating glass capsule: stays in view while the report scrolls
   const bar = h('div', 'reader-bar');

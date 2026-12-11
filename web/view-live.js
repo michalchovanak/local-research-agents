@@ -272,6 +272,7 @@ function renderEnd() {
   text.append(h('p', '', reasonText(S.reason, S.message)));
   const acts = h('div', 'actions');
   if (hasReportNow()) acts.append(link('Read report', '#/report/' + encodeURIComponent(runId), 'btn btn--primary', 'doc'));
+  if (S.reason !== 'done') acts.append(link('Start again', '#/new/' + encodeURIComponent(runId), 'btn', 'again'));
   acts.append(link('New research', '#/new', 'btn', 'new'));
   box.replaceChildren(text, acts);
 }

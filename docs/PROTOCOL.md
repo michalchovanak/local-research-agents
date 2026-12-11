@@ -63,6 +63,8 @@ runs/<runId>/notes.md       the same as a readable Markdown file, regenerated on
 | `LRA_FOLLOWUPS` | `2` | follow-up questions per scout and round, 0 to 2; `0` turns the step off (see "Follow-up questions"). Also an allowed `lra.config` key |
 | `LRA_MODERATOR` | `1` | `0` (or `off`, `false`, `no`) turns off the moderator for unused notes (see "Moderator"). Also an allowed `lra.config` key |
 | `LRA_PARALLEL` | `2` | concurrent LLM lanes, 1 to 4 (see "Concurrency"); `1` = fully sequential, exactly as before. Also an allowed `lra.config` key |
+| `LRA_TEMPERATURE` | unset | one temperature for every model call, 0..2. Unset: the engine's own by the kind of work (0.2 for replies that must be JSON, 0.3 as the default and for report sections, 0.4 in one writing step). Also an allowed `lra.config` key |
+| `LRA_MAX_REPLY` | unset | cap on the tokens of one reply, 256..200000, sent as the provider's max-tokens parameter. Where the engine has its own cap the smaller one is used. Unset: only the engine's caps. Also an allowed `lra.config` key |
 | `LRA_HUMAN_NAME` | `You` | display name of the human participant (`run.started.data.human.name`). Also an allowed `lra.config` key |
 | `LRA_INTAKE_WAIT` | `120` (`0` for `overnight`) | seconds the engine waits for the answers to the intake questions (0..600); `POST /api/runs` `intakeWaitSec` wins. Also an allowed `lra.config` key |
 | `LRA_MOCK_ASK` | unset | `1` makes the mock provider ask the requester questions (see "Human in the loop"); without it the mock asks nothing |
@@ -646,6 +648,8 @@ The Settings page reads and writes a few settings through `GET` / `PUT /api/sett
 | `LRA_AGENT_NAMES` | `{ "<agent id>": "name" }`, at most 24 characters, no quotes or commas; an empty name is the default; ids not sent stay as they are | `scout-a=Ada,...` (only names that differ from the default) | next run |
 | `LRA_HUMAN_NAME` | string, at most 40 characters, no quotes | the text (`You` removes the line) | next run |
 | `LRA_INTAKE_WAIT` | integer 0..600 | the number | next run |
+| `LRA_TEMPERATURE` | number 0..2 (rounded to two decimals), or `null` for not set | the number, or removed | next run |
+| `LRA_MAX_REPLY` | integer 256..200000, or `null` for not set | the number, or removed | next run |
 | `LRA_EXTRA_SOURCES` | boolean (`false` = `none`; `true` = all three, the line is removed) | `none` or removed | next run |
 | `LRA_LOCAL_SERVER` | `"lmstudio"`, `"ollama"`, `"llamacpp"`, `"splash"` or `"custom"` | the value, or removed for `lmstudio` | next run |
 | `LRA_LLM_URL` | text: an `http(s)` address with no user name, password, query or fragment, at most 300 characters; a missing scheme becomes `http://` and a missing path `/v1`; `""` = the default of the selected server | the normalized address, or removed when empty | next run |

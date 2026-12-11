@@ -1,5 +1,5 @@
 // NEW RESEARCH: one large task field, three depth choices, one call to action, recent reports.
-import { h, icon, link, api, store, subscribe, activeRun, hasReport, runTitle, fmtDate, fmtDuration, runDuration, refreshRuns, refreshModel, refreshProviders, refreshSettings, headline, stateBox, confirmDialog, DEPTHS, FOCUS_LENSES, cleanFocus, activeProvider, activeModel, providerInfo, providerLabel, isCloud, cloudNotice } from './core.js';
+import { h, icon, link, api, announce, store, subscribe, activeRun, hasReport, runTitle, fmtDate, fmtDuration, runDuration, refreshRuns, refreshModel, refreshProviders, refreshSettings, headline, stateBox, confirmDialog, DEPTHS, FOCUS_LENSES, cleanFocus, activeProvider, activeModel, providerInfo, providerLabel, isCloud, cloudNotice } from './core.js';
 import { modelName } from './model.js';
 import { recommendationCard, cardKey, refreshHardware } from './recommend.js';
 
@@ -16,8 +16,10 @@ export function initNew(el, { started }) {
   subscribe(() => { if (!root.hidden) update(); });
 }
 
-export function showNew() {
+/** `fromId`: fill the form from that earlier run (the "Start again" links), then show it as usual. */
+export function showNew(fromId) {
   if (!form) build();
+  if (fromId) fillFrom(fromId);
   update();
   refreshHardware();
   refreshSettings();
@@ -33,6 +35,11 @@ function build() {
   const rec = h('div', 'rec-slot');
   f.rec = rec;
   wrap.append(rec);
+
+  // shown only after "Start again": says where the filled-in task came from and offers a way back to an empty form
+  const from = h('p', 'help from-run');
+  from.hidden = true;
+  f.from = from;
 
   const fm = h('form', 'new-form');
   fm.noValidate = true;
@@ -167,7 +174,7 @@ function build() {
   function syncAdvanced() {
     const d = DEPTHS[selectedDepth()];
     if (!f.rounds.dataset.touched) f.rounds.value = String(d.rounds);
-    if (!f.minutes.dataset.touched) f.minutes.value = String(({ quick: 45, standard: 150, overnight: 480 })[selectedDepth()]);
+    if (!f.minutes.dataset.touched) f.minutes.value = String(DEPTH_MINUTES[selectedDepth()]);
   }
   rounds.input.addEventListener('input', () => { rounds.input.dataset.touched = '1'; });
   minutes.input.addEventListener('input', () => { minutes.input.dataset.touched = '1'; });
@@ -192,7 +199,7 @@ function build() {
   msg.hidden = true;
   f.msg = msg;
 
-  fm.append(field, ctxField, depth, focus, adv, note, actions, msg);
+  fm.append(from, field, ctxField, depth, focus, adv, note, actions, msg);
   wrap.append(fm);
 
   const recent = h('section', 'recent');
@@ -206,6 +213,48 @@ function build() {
 }
 
 const FOCUS_KEY = 'woa.focus';
+const DEPTH_MINUTES = { quick: 45, standard: 150, overnight: 480 };
+
+/**
+ * Start again: copy an earlier run's task, context, depth, focus and its own rounds and minutes into the form.
+ * Nothing is started; the person edits and presses Start. The mock switch and the wait are left as they are.
+ */
+function fillFrom(id) {
+  const run = store.runs.find((r) => r.id === id);
+  history.replaceState(null, '', '#/new'); // a reload or the Back button must not fill the form a second time
+  if (!run) { announce('That run is no longer on this computer.'); return; }
+  const f = form;
+  f.task.value = run.task || '';
+  f.context.value = run.context || '';
+  const depth = Object.hasOwn(DEPTHS, run.depth) ? run.depth : 'standard';
+  for (const r of f.depth.querySelectorAll('input')) r.checked = r.value === depth;
+  // rounds and minutes that differ from the depth were typed under Advanced: keep them, and show them
+  const own = run.depth !== depth || run.maxRounds !== DEPTHS[depth].rounds || run.maxMinutes !== DEPTH_MINUTES[depth];
+  for (const [input, val] of [[f.rounds, run.maxRounds], [f.minutes, run.maxMinutes]]) {
+    if (own && Number.isFinite(val)) { input.value = String(val); input.dataset.touched = '1'; }
+    else delete input.dataset.touched;
+  }
+  f.adv.open = own;
+  setFocus(cleanFocus(run.focus) || {});
+  message = '';
+  const clear = h('button', 'textbtn', 'Clear the form');
+  clear.type = 'button';
+  clear.addEventListener('click', () => {
+    f.task.value = '';
+    f.context.value = '';
+    f.from.hidden = true;
+    f.task.focus();
+  });
+  f.from.replaceChildren('Filled in from “' + runTitle(run) + '”, ' + fmtDate(run.startedAt) + '. Change anything you like, then start. ', clear);
+  f.from.hidden = false;
+  announce('The form is filled in from the earlier run. Nothing has started yet.');
+}
+
+function setFocus(st) {
+  form.focusState = st;
+  for (const m of ['more', 'less']) for (const [lens] of FOCUS_LENSES) form.focusChips[m + ':' + lens].setAttribute('aria-pressed', String(st[lens] === m));
+  try { localStorage.setItem(FOCUS_KEY, JSON.stringify(st)); } catch { /* private mode: the choice just is not remembered */ }
+}
 
 function loadFocus() {
   try { return cleanFocus(JSON.parse(localStorage.getItem(FOCUS_KEY) || 'null')) || {}; } catch { return {}; }
@@ -216,8 +265,7 @@ function toggleFocus(id, mode) {
   const st = form.focusState;
   if (st[id] === mode) delete st[id];
   else st[id] = mode;
-  for (const m of ['more', 'less']) for (const [lens] of FOCUS_LENSES) form.focusChips[m + ':' + lens].setAttribute('aria-pressed', String(st[lens] === m));
-  try { localStorage.setItem(FOCUS_KEY, JSON.stringify(st)); } catch { /* private mode: the choice just is not remembered */ }
+  setFocus(st);
 }
 
 function numField(label, id, min, max, val) {
@@ -403,6 +451,7 @@ async function start() {
     await refreshRuns();
     form.task.value = '';
     form.context.value = '';
+    form.from.hidden = true;
     starting = false;
     onStarted(run.id);
   } catch (e) {

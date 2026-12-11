@@ -46,7 +46,7 @@ function onRoute() {
   setRoute(name);
   document.documentElement.dataset.navigated = routed ? '1' : '';
   if (changed && name !== 'report') scroller().scrollTo(0, 0);
-  if (name === 'new') { document.title = 'New research · Local Research Agents'; showNew(); refreshRuns(); refreshModel(); }
+  if (name === 'new') { document.title = 'New research · Local Research Agents'; showNew(r.id); refreshRuns(); refreshModel(); }
   else if (name === 'library') { document.title = 'Library · Local Research Agents'; showLibrary(); refreshRuns(); }
   else if (name === 'settings') { document.title = 'Settings · Local Research Agents'; showSettings(r.id); }
   else if (name === 'report') { document.title = (reportTitle() || 'Report') + ' · Local Research Agents'; showReport(r.id, r.sec); }

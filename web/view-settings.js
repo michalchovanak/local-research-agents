@@ -169,6 +169,7 @@ function textField(value, placeholder, max, onCommit, o = {}) {
   i.spellcheck = false;
   i.dataset.fid = o.fid || '';
   i.dataset.keep = '1';
+  i.dataset.rendered = value; // what the page put there, to tell it from what the person typed (which may be nothing)
   if (o.labelId) i.setAttribute('aria-labelledby', o.labelId);
   if (o.descId) i.setAttribute('aria-describedby', o.descId);
   i.disabled = !!o.disabled;
@@ -243,6 +244,33 @@ function stateRow(label, st, extra) {
 /** The local server's address points away from this computer (a machine on the network, say). */
 const localAway = () => localServerId() !== 'lmstudio' && !!(store.config && store.config.llmUrl) && !isThisComputer(store.config.llmUrl);
 
+/** A number typed into a text field: empty puts the setting back to "not set"; anything that is not a number in range is refused here. */
+function saveNumber(key, text, { min, max, whole, what }) {
+  if (text === '') return save(key, null);
+  const n = Number(text.replace(',', '.'));
+  if (!/^\d+([.,]\d+)?$/.test(text) || n < min || n > max || (whole && !Number.isInteger(n))) {
+    notes[key] = { tone: 'error', text: `Not saved: ${what} must be a ${whole ? 'whole number' : 'number'} from ${min} to ${max}, or empty.` };
+    notify();
+    return null;
+  }
+  return save(key, n);
+}
+
+/** Temperature and the longest reply: both empty by default, both for every model call, local or cloud. */
+function inferenceRows(off, rows) {
+  const S = store.settings && store.settings.settings;
+  if (!S || !S.LRA_TEMPERATURE || !S.LRA_MAX_REPLY) return;
+  const lim = store.settings.limits;
+  const t = S.LRA_TEMPERATURE;
+  rows.push(row('Temperature', 'Leave empty to let the team use its own: low for checking and planning, a little higher for writing. Set a number only if your model recommends one; it then replaces the team\u2019s everywhere.',
+    (l, d) => { const i = textField(t.value == null ? '' : String(t.value), 'Team default', 6, (v) => saveNumber('LRA_TEMPERATURE', v, { min: 0, max: lim.temperatureMax, what: 'the temperature' }), { labelId: l, descId: d, fid: 'temperature', disabled: off || t.locked }); i.inputMode = 'decimal'; i.classList.add('field-in--num'); return i; },
+    { note: noteFor('LRA_TEMPERATURE', t) }));
+  const m = S.LRA_MAX_REPLY;
+  rows.push(row('Longest reply', 'The most tokens the model may write in one reply. Leave empty for no limit of your own. A low number cuts replies short, and a model that thinks before it answers spends part of it on thinking.',
+    (l, d) => { const i = textField(m.value == null ? '' : String(m.value), 'No limit', 7, (v) => saveNumber('LRA_MAX_REPLY', v, { min: lim.maxTokensMin, max: lim.maxTokensMax, whole: true, what: 'the longest reply' }), { labelId: l, descId: d, fid: 'max-tokens', disabled: off || m.locked }); i.inputMode = 'numeric'; i.classList.add('field-in--num'); return i; },
+    { note: noteFor('LRA_MAX_REPLY', m) }));
+}
+
 function modelSection(off) {
   const src = effectiveSource();
   const list = (store.providers && store.providers.providers) || [];
@@ -251,6 +279,7 @@ function modelSection(off) {
   rows.push(row('Run the model on', isCloud(src) ? 'Your research is sent to ' + who(src) + '.' : localAway() ? 'The model server is at another address, not on this computer.' : 'Nothing leaves this computer.', (l, d) => segmented(options, src, (v) => changeSource(v), { labelId: l, descId: d, fid: 'src', disabled: off || !store.providers })));
   if (isCloud(src)) cloudRows(src, off, rows);
   else localRows(off, rows);
+  inferenceRows(off, rows);
   const err = ui.error ? h('p', 'group-error', ui.error) : null;
   if (err) err.setAttribute('role', 'alert');
   const sec = group('model', 'Model', rows);
@@ -550,7 +579,7 @@ function update() {
   sig = s;
   // keep what the person is typing, and where the cursor is
   const typed = {};
-  for (const el of root.querySelectorAll('input[data-keep]')) if (el.value) typed[el.dataset.fid] = el.value;
+  for (const el of root.querySelectorAll('input[data-keep]')) if (el.value !== (el.dataset.rendered ?? '')) typed[el.dataset.fid] = el.value;
   const ae = document.activeElement && root.contains(document.activeElement) ? document.activeElement : null;
   const fid = ae && ae.dataset ? ae.dataset.fid : '';
   const aid = ae && ae.id ? ae.id : '';

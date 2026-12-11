@@ -196,6 +196,8 @@ other `LRA_` tuning variables. The most useful ones:
 | `LRA_LLM_URL` | the usual address of the chosen server | address of the OpenAI-compatible server; wins over every usual address | Model, for a connected server (next run) |
 | `LRA_LOCAL_MODEL` | none | the model to use on a connected server that lists several | Model (next run) |
 | `LRA_MODEL` | none | model to load at startup | no (the Model section loads one now) |
+| `LRA_TEMPERATURE` | none | one temperature for every model call, 0 to 2; unset = the team's own (0.2 to 0.4 by the kind of work) | Model (next run) |
+| `LRA_MAX_REPLY` | none | the most tokens the model may write in one reply, 256 to 200000; unset = no limit of your own | Model (next run) |
 | `LRA_SEARCH` | `ddg` | `ddg` or `searxng` | Search (after a restart) |
 | `LRA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra search sources, `none` = off | Search |
 | `LRA_PARALLEL` | `2` | requests sent to the model at once, 1 to 4 | Research steps (on or off) |

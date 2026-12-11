@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import type { AgentDef } from './types.ts';
 
 /** Only these keys are read from the file; anything else is ignored. */
-export const CONFIG_KEYS = ['LRA_PROVIDER', 'LRA_MODEL', 'LRA_SEARCH', 'LRA_SEARXNG_URL', 'LRA_SEARXNG_CONTAINER', 'LRA_LLM_URL', 'LRA_LOCAL_SERVER', 'LRA_LOCAL_MODEL', 'LRA_LMS_BIN', 'LRA_AGENT_NAMES', 'LRA_PARALLEL', 'LRA_FOLLOWUPS', 'LRA_MODERATOR', 'LRA_INTAKE_WAIT', 'LRA_HUMAN_NAME', 'LRA_EXTRA_SOURCES'] as const;
+export const CONFIG_KEYS = ['LRA_PROVIDER', 'LRA_MODEL', 'LRA_SEARCH', 'LRA_SEARXNG_URL', 'LRA_SEARXNG_CONTAINER', 'LRA_LLM_URL', 'LRA_LOCAL_SERVER', 'LRA_LOCAL_MODEL', 'LRA_LMS_BIN', 'LRA_AGENT_NAMES', 'LRA_PARALLEL', 'LRA_FOLLOWUPS', 'LRA_MODERATOR', 'LRA_INTAKE_WAIT', 'LRA_HUMAN_NAME', 'LRA_EXTRA_SOURCES', 'LRA_TEMPERATURE', 'LRA_MAX_REPLY'] as const;
 
 /** Parse KEY=VALUE lines. Supports `#` comment lines, blank lines, an optional `export `, and one pair of "..." or '...'. */
 export function parseConfig(text: string): Record<string, string> {
