@@ -1461,3 +1461,12 @@ mark.ann--note { text-decoration: underline dotted; text-decoration-thickness: 2
 .md-table tbody th { font-weight: 600; }
 .md-table tbody tr:last-child th, .md-table tbody tr:last-child td { border-bottom: 0; }
 @media print { .md-table { overflow: visible; box-shadow: none; } .md-table th, .md-table td { border-bottom: 1px solid #bbb; } }
+
+/* the queue of runs under the New research form */
+.queue { margin-top: var(--sp-5, 28px); }
+.queue-list { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 8px; counter-reset: q; }
+.queue-item { counter-increment: q; display: flex; align-items: center; gap: 12px; padding: 10px 14px; border-radius: var(--r-ctl); background: var(--surface-2); }
+.queue-item::before { content: counter(q); flex: none; width: 1.6em; color: var(--text-secondary); font: 600 var(--fs-ui) / 1 var(--font); font-variant-numeric: tabular-nums; }
+.queue-text { flex: 1 1 auto; min-width: 0; display: grid; gap: 2px; }
+.queue-task { font-weight: 500; overflow-wrap: anywhere; }
+.queue-hold { color: var(--orange, var(--text-secondary)); font-size: var(--fs-caption); }

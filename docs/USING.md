@@ -24,6 +24,14 @@ The **New research** form holds only what you decide for one run:
 - **Depth**, and under **Advanced** the number of rounds, the minutes and how long the team waits
   for your answers.
 
+While a run is working, **Add to queue** puts the task in a queue under the form. The queued runs
+start one after another as each run finishes, so several can go through a night. A run from the
+queue does not wait for your answers at its start: it writes down its assumptions and goes on. If
+its turn comes and it cannot start (no model is loaded, for example), it stays first in the queue
+with the reason and is tried again every minute. A paused run does not start the queue; the queue
+goes on when that run is resumed and finishes, or is stopped. The queue is kept across a restart
+and waits there until you press **Start the queue now**.
+
 To run an earlier task again, use **Start again**: it is in each row of the library, under the task
 on a report, and at the end of a run that stopped early or failed. It opens this form with that
 run's task, context, depth, focus and its own rounds and minutes filled in. Nothing starts until you

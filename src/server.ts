@@ -11,6 +11,9 @@ import { resumeRun, startRun } from './engine/run.ts';
 import { parseFocus } from './engine/lenses.ts';
 import { RunAbort } from './engine/abort.ts';
 import { parseFormat } from './engine/format.ts';
+import { MAX_QUEUE, QUEUE_ID_RE, QueueError, enqueue, headOfQueue, holdHead, listQueue, removeQueued } from './engine/queue.ts';
+import type { RunParams } from './engine/queue.ts';
+import type { Run } from './engine/types.ts';
 import { KeyChangeError, PROVIDER_IDS, ProviderError, acknowledge, getActive, isCloud, isProviderId, listModels, providerStatus, readSettings, removeKey, saveKey, scrub, setActive } from './engine/providers.ts';
 import type { ProviderId } from './engine/providers.ts';
 import { HumanError, applyHumanBody, commentOnFinished } from './engine/humanflow.ts';
@@ -38,6 +41,7 @@ import {
   readNote,
   readReport,
   recoverRuns,
+  onRunFinished,
   reopenRun,
   subscribe,
   webRoot,
@@ -312,6 +316,132 @@ async function jsonBody(req: http.IncomingMessage, res: http.ServerResponse, lim
   }
 }
 
+/** Validates the body of POST /api/runs into what a run is started with. */
+function parseRunBody(body: Record<string, unknown>): { ok: true; params: RunParams } | { ok: false; error: string } {
+  const bad = (error: string) => ({ ok: false as const, error });
+  const task = typeof body.task === 'string' ? body.task.trim() : '';
+  if (!task) return bad('task must be a non-empty string');
+  let depth: DepthPreset | null = null;
+  if (body.depth !== undefined && body.depth !== null) {
+    if (typeof body.depth !== 'string' || !Object.hasOwn(DEPTH_PRESETS, body.depth)) return bad('depth must be "quick", "standard" or "overnight"');
+    depth = body.depth as DepthPreset;
+  }
+  const preset = depth ? DEPTH_PRESETS[depth] : { maxRounds: 6, maxMinutes: 480 };
+  let context: string | null = null;
+  if (body.context !== undefined && body.context !== null) {
+    if (typeof body.context !== 'string') return bad('context must be a string');
+    if (body.context.length > MAX_CONTEXT_CHARS) return bad(`context must be at most ${MAX_CONTEXT_CHARS} characters`);
+    context = body.context.trim() || null;
+  }
+  const parsedFocus = parseFocus(body.focus);
+  if (!parsedFocus.ok) return bad(parsedFocus.error);
+  const parsedFormat = parseFormat(body.format);
+  if (!parsedFormat.ok) return bad(parsedFormat.error);
+  let intakeWaitSec = intakeWaitDefault(depth);
+  if (body.intakeWaitSec !== undefined && body.intakeWaitSec !== null) {
+    const w = typeof body.intakeWaitSec === 'number' ? body.intakeWaitSec : typeof body.intakeWaitSec === 'string' && body.intakeWaitSec.trim() ? Number(body.intakeWaitSec) : NaN;
+    if (!Number.isFinite(w) || w < 0 || w > MAX_INTAKE_WAIT_SEC) return bad(`intakeWaitSec must be a number from 0 to ${MAX_INTAKE_WAIT_SEC}`);
+    intakeWaitSec = w;
+  }
+  return {
+    ok: true,
+    params: {
+      task: task.slice(0, 4000),
+      maxRounds: Math.round(clampNum(body.maxRounds, preset.maxRounds, 1, 50)),
+      maxMinutes: clampNum(body.maxMinutes, preset.maxMinutes, 0.01, 10080),
+      mock: body.mock === true,
+      depth,
+      context,
+      intakeWaitSec,
+      focus: parsedFocus.focus,
+      format: parsedFormat.format,
+    },
+  };
+}
+
+/** Starts a run now, on the model or provider that is active: the checks of POST /api/runs, shared with the queue. */
+async function launchRun(params: RunParams, cloudAck: boolean): Promise<{ run: Run } | { status: number; error: Record<string, unknown> }> {
+  const mock = params.mock || process.env.LRA_MOCK === '1';
+  let model = '';
+  let provider: ProviderId = 'local';
+  if (!mock) {
+    const act = getActive();
+    if (act.provider !== 'local') {
+      const c = await cloudStart(act.provider, act.model, cloudAck);
+      if (c.error) return { status: c.status, error: c.error };
+      provider = act.provider;
+      model = act.model as string;
+    } else {
+      const ms = await getModelState();
+      const why = noModelMessage(ms);
+      if (why) return { status: 409, error: { error: why } };
+      model = ms.selected as string;
+    }
+    if (activeRun()) return { status: 409, error: { error: 'a run is already active' } };
+  }
+  syncSettings();
+  return { run: startRun({ model, provider, ...params }).run };
+}
+
+// ---- the queue: the next run starts when one finishes ----
+
+let pumpTimer: NodeJS.Timeout | null = null;
+const QUEUE_RETRY_MS = 60_000;
+
+function schedulePump(ms: number): void {
+  if (pumpTimer) clearTimeout(pumpTimer);
+  pumpTimer = setTimeout(() => {
+    pumpTimer = null;
+    void pumpQueue();
+  }, ms);
+  pumpTimer.unref?.();
+}
+
+/**
+ * Starts the first run of the queue if nothing is working. A run from the queue does not wait for answers at its start
+ * (nobody may be there); it records its assumptions, as a run does when nobody answers. When it cannot start (no model
+ * loaded, ...) the reason is kept on the item and it is tried again every minute.
+ */
+export async function pumpQueue(): Promise<void> {
+  if (shuttingDown || activeRun()) return;
+  const head = headOfQueue();
+  if (!head) return;
+  try {
+    const out = await launchRun({ ...head.params, intakeWaitSec: 0 }, head.cloudAck === true);
+    if ('error' in out) {
+      if (!activeRun()) holdHead(head.id, String(out.error.error ?? 'could not start'));
+      schedulePump(QUEUE_RETRY_MS);
+      return;
+    }
+    removeQueued(head.id);
+    console.log(`queue: started ${out.run.id}`);
+  } catch (e) {
+    holdHead(head.id, e instanceof Error ? e.message : String(e));
+    schedulePump(QUEUE_RETRY_MS);
+  }
+}
+
+onRunFinished(() => {
+  if (!shuttingDown && headOfQueue()) schedulePump(1500);
+});
+
+async function handleQueue(req: http.IncomingMessage, res: http.ServerResponse, parts: string[], method: string): Promise<void> {
+  if (parts.length === 0 && method === 'GET') return sendJson(res, 200, { items: listQueue(), active: !!activeRun(), max: MAX_QUEUE });
+  if (!sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
+  if (parts.length === 1 && parts[0] === 'start' && method === 'POST') {
+    if (activeRun()) return fail(res, 409, 'a run is already active');
+    if (!headOfQueue()) return fail(res, 409, 'the queue is empty');
+    await pumpQueue();
+    const head = headOfQueue();
+    return sendJson(res, 200, { items: listQueue(), active: !!activeRun(), max: MAX_QUEUE, ...(head?.hold && !activeRun() ? { hold: head.hold } : {}) });
+  }
+  if (parts.length === 1 && method === 'DELETE') {
+    if (!QUEUE_ID_RE.test(parts[0]) || !removeQueued(parts[0])) return fail(res, 404, 'not in the queue');
+    return sendJson(res, 200, { items: listQueue(), active: !!activeRun(), max: MAX_QUEUE });
+  }
+  return fail(res, parts.length <= 1 ? 405 : 404, parts.length <= 1 ? 'method not allowed' : 'not found');
+}
+
 async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // drop "api"
   const method = req.method ?? 'GET';
@@ -344,6 +474,7 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   }
 
   if (parts[0] === 'search') return handleSearch(req, res, parts.slice(1), method);
+  if (parts[0] === 'queue') return handleQueue(req, res, parts.slice(1), method);
 
   if (parts.length === 1 && parts[0] === 'shutdown') {
     if (method !== 'POST') return fail(res, 405, 'method not allowed');
@@ -435,64 +566,25 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       } catch {
         return fail(res, 400, 'request body must be a JSON object');
       }
-      const task = typeof body.task === 'string' ? body.task.trim() : '';
-      if (!task) return fail(res, 400, 'task must be a non-empty string');
-      let depth: DepthPreset | null = null;
-      if (body.depth !== undefined && body.depth !== null) {
-        if (typeof body.depth !== 'string' || !Object.hasOwn(DEPTH_PRESETS, body.depth)) return fail(res, 400, 'depth must be "quick", "standard" or "overnight"');
-        depth = body.depth as DepthPreset;
-      }
-      const preset = depth ? DEPTH_PRESETS[depth] : { maxRounds: 6, maxMinutes: 480 };
-      let context: string | null = null;
-      if (body.context !== undefined && body.context !== null) {
-        if (typeof body.context !== 'string') return fail(res, 400, 'context must be a string');
-        if (body.context.length > MAX_CONTEXT_CHARS) return fail(res, 400, `context must be at most ${MAX_CONTEXT_CHARS} characters`);
-        context = body.context.trim() || null;
-      }
-      const parsedFocus = parseFocus(body.focus);
-      if (!parsedFocus.ok) return fail(res, 400, parsedFocus.error);
-      const parsedFormat = parseFormat(body.format);
-      if (!parsedFormat.ok) return fail(res, 400, parsedFormat.error);
-      let intakeWaitSec = intakeWaitDefault(depth);
-      if (body.intakeWaitSec !== undefined && body.intakeWaitSec !== null) {
-        const w = typeof body.intakeWaitSec === 'number' ? body.intakeWaitSec : typeof body.intakeWaitSec === 'string' && body.intakeWaitSec.trim() ? Number(body.intakeWaitSec) : NaN;
-        if (!Number.isFinite(w) || w < 0 || w > MAX_INTAKE_WAIT_SEC) return fail(res, 400, `intakeWaitSec must be a number from 0 to ${MAX_INTAKE_WAIT_SEC}`);
-        intakeWaitSec = w;
+      const parsed = parseRunBody(body);
+      if (!parsed.ok) return fail(res, 400, parsed.error);
+      const ack = body.cloudAck === true;
+      if (body.queue === true && (activeRun() || listQueue().length)) {
+        // a run is working (or others wait already): this one waits its turn
+        if (!sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
+        try {
+          const q = enqueue(parsed.params, ack);
+          if (!activeRun()) schedulePump(50);
+          return sendJson(res, 202, { queued: q.item, position: q.position });
+        } catch (e) {
+          if (e instanceof QueueError) return fail(res, e.status, e.message);
+          throw e;
+        }
       }
       if (activeRun()) return fail(res, 409, 'a run is already active');
-      const mock = body.mock === true || process.env.LRA_MOCK === '1';
-      let model = '';
-      let provider: ProviderId = 'local';
-      if (!mock) {
-        const act = getActive();
-        if (act.provider !== 'local') {
-          const c = await cloudStart(act.provider, act.model, body.cloudAck === true);
-          if (c.error) return sendJson(res, c.status, c.error);
-          provider = act.provider;
-          model = act.model as string;
-        } else {
-          const ms = await getModelState();
-          const why = noModelMessage(ms);
-          if (why) return fail(res, 409, why);
-          model = ms.selected as string;
-        }
-        if (activeRun()) return fail(res, 409, 'a run is already active');
-      }
-      syncSettings();
-      const h = startRun({
-        model,
-        provider,
-        task: task.slice(0, 4000),
-        maxRounds: Math.round(clampNum(body.maxRounds, preset.maxRounds, 1, 50)),
-        maxMinutes: clampNum(body.maxMinutes, preset.maxMinutes, 0.01, 10080),
-        mock: body.mock === true,
-        depth,
-        context,
-        intakeWaitSec,
-        focus: parsedFocus.focus,
-        format: parsedFormat.format,
-      });
-      return sendJson(res, 201, h.run);
+      const out = await launchRun(parsed.params, ack);
+      if ('error' in out) return sendJson(res, out.status, out.error);
+      return sendJson(res, 201, out.run);
     }
     return fail(res, 405, 'method not allowed');
   }

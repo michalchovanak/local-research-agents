@@ -8,13 +8,6 @@ These come from reading what people ask for in a larger project of the same kind
 [local-deep-research](https://github.com/LearningCircuit/local-deep-research): its most upvoted issues and its
 discussions. They are in rough order of how much they matter for runs that take an hour.
 
-### A queue of runs
-
-Today a second run is refused while one is active.
-
-Planned: add a task to a queue and let the runs go one after another while you are away. A queued run that reaches a
-question for you records its assumption and goes on, as it does today when nobody answers.
-
 ### Your own documents as a source
 
 Today the team reads only the web and what you type as context.

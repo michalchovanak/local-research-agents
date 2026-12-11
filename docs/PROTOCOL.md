@@ -623,6 +623,10 @@ All JSON unless noted. Errors: `{ "error": "message" }` with a 4xx/5xx status.
 | `POST /api/shutdown` | | `202 { ok, stopping }`; managed mode only (`409` otherwise); `403` for a foreign `Origin` |
 | `GET /api/runs` | | `Run[]`, newest first |
 | `POST /api/runs` | `{ task, depth?, maxRounds?, maxMinutes?, mock?, context?, intakeWaitSec?, focus?, format? }` | `201 Run`; `409` if a run is active; `400` if task empty, `format` is not `report`, `summary` or `table`, `depth` is not one of the presets, or `focus` is not an object of lens id -> `"more"` | `"less"`. `depth` presets: `quick` = 2 rounds / 45 min, `standard` = 4 / 150, `overnight` = 8 / 480; explicit `maxRounds` / `maxMinutes` win; without `depth` the defaults are 6 / 480 and `depth` is `null` |
+| `POST /api/runs` with `queue: true` | the same body | While a run is active or others wait: `202 { queued: QueueItem, position }` (same-origin only; `409` when the queue holds 20). Otherwise the run starts at once, `201 Run` |
+| `GET /api/queue` | | `{ items: QueueItem[], active, max }`; `QueueItem` is `{ id, addedAt, params, cloudAck?, hold? }`, `params` the validated body of the run, `hold` why the first item could not start |
+| `DELETE /api/queue/:id` | | the queue after removing the item; `404` when it is not there |
+| `POST /api/queue/start` | | starts the first item now (`409` while a run is active or the queue is empty); the answer is the queue, with `hold` when it could not start |
 | `GET /api/runs/:id` | | `Run` |
 | `POST /api/runs/:id/stop` | | `Run`. A paused run is finished at once with reason `stopped` |
 | `POST /api/runs/:id/pause` | | `202 Run` plus `pausing: true`; the run becomes `paused` at its next checkpoint, after the model calls in flight. `409` when it is not active |
@@ -645,6 +649,11 @@ message is `id: <seq>` and `data: <event JSON>` with the default event name. A
 comment line `: ping` is sent every 15 s. The stream stays open after `run.finished`.
 
 Only one run can be active at a time; paused runs do not count.
+
+The queue is `runs/queue.json` (`{ version: 1, items }`). About 1.5 s after a `run.finished` the server starts the
+first item with `intakeWaitSec: 0` on the model or provider that is active then, with the same checks as
+`POST /api/runs`. An item that cannot start keeps its place, gets `hold` and is tried again every 60 s. Nothing is
+started when a run pauses, during shutdown, or at server start.
 
 ### Pause, resume and the checkpoint
 

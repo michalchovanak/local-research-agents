@@ -97,6 +97,7 @@ export const store = {
   services: null,
   providers: null, // GET /api/providers: { active: { provider, model }, providers: [...] }
   providerModels: {}, // id -> { models: [{id}], loading, error }
+  queue: [], // GET /api/queue: runs waiting for their turn, in order
   search: null, // GET /api/search: { chosen, order, fallback, brave: { configured, source, hint, envVar, keyUrl } }
   settings: null, // GET /api/settings: { file, agents, limits, settings: { KEY: { value, default, apply, locked, ... } }, runActive }
   // set by the live view so the sidebar can show speed and enable/disable controls
@@ -136,6 +137,14 @@ export async function refreshConfig() {
 export async function refreshProviders() {
   try { store.providers = await (await api('/providers')).json(); } catch { /* keep the last answer */ }
   notify();
+}
+
+export async function refreshQueue() {
+  try {
+    const j = await (await api('/queue')).json();
+    const items = Array.isArray(j.items) ? j.items : [];
+    if (JSON.stringify(items) !== JSON.stringify(store.queue)) { store.queue = items; notify(); }
+  } catch { /* an older server, or offline: keep what we have */ }
 }
 
 export async function refreshSearch() {

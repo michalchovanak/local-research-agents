@@ -1,5 +1,5 @@
 // NEW RESEARCH: one large task field, three depth choices, one call to action, recent reports.
-import { h, icon, link, api, announce, store, subscribe, activeRun, hasReport, runTitle, fmtDate, fmtDuration, runDuration, refreshRuns, refreshModel, refreshProviders, refreshSettings, headline, stateBox, confirmDialog, DEPTHS, FOCUS_LENSES, cleanFocus, activeProvider, activeModel, providerInfo, providerLabel, isCloud, cloudNotice } from './core.js';
+import { h, icon, link, api, announce, store, subscribe, activeRun, hasReport, runTitle, fmtDate, fmtDuration, runDuration, refreshRuns, refreshQueue, refreshModel, refreshProviders, refreshSettings, headline, stateBox, confirmDialog, DEPTHS, FOCUS_LENSES, cleanFocus, activeProvider, activeModel, providerInfo, providerLabel, isCloud, cloudNotice } from './core.js';
 import { modelName } from './model.js';
 import { recommendationCard, cardKey, refreshHardware } from './recommend.js';
 
@@ -218,8 +218,19 @@ function build() {
   const reason = h('p', 'cta-reason');
   reason.id = 'start-reason';
   go1.setAttribute('aria-describedby', 'start-reason');
-  actions.append(go1, reason);
-  f.start = go1; f.reason = reason;
+  const go2 = h('button', 'btn btn--large');
+  go2.type = 'button';
+  go2.id = 'queue-add';
+  go2.append(h('span', 'btn-label', 'Add to queue'));
+  go2.hidden = true;
+  go2.addEventListener('click', () => start(true));
+  actions.append(go1, go2, reason);
+  f.start = go1; f.queueBtn = go2; f.reason = reason;
+
+  const queueBox = h('section', 'queue');
+  queueBox.setAttribute('aria-labelledby', 'queue-title');
+  queueBox.hidden = true;
+  f.queueBox = queueBox;
 
   const note = h('p', 'run-line');
   note.id = 'start-cloud';
@@ -231,7 +242,7 @@ function build() {
   f.msg = msg;
 
   fm.append(from, field, ctxField, depth, fmt, focus, adv, note, actions, msg);
-  wrap.append(fm);
+  wrap.append(fm, queueBox);
 
   const recent = h('section', 'recent');
   recent.setAttribute('aria-labelledby', 'recent-title');
@@ -369,10 +380,15 @@ function update() {
   if (act || store.live.status === 'running') why = 'A run is active.';
   else if (!ready.ok) why = ready.why;
   form.start.disabled = !!why || starting;
+  // while a run works (or others wait already) a task can be added to the queue instead
+  const busy = !!act || store.live.status === 'running';
+  form.queueBtn.hidden = !(busy || store.queue.length);
+  form.queueBtn.disabled = starting;
+  renderQueue(busy);
   form.reason.replaceChildren();
   if (why) {
     form.reason.append(why);
-    if (act || store.live.status === 'running') { form.reason.append(' '); form.reason.append(link('Open live view', '#/live', 'textlink')); }
+    if (act || store.live.status === 'running') { form.reason.append(' Add this task to the queue and it starts when the run is over. '); form.reason.append(link('Open live view', '#/live', 'textlink')); }
   }
   renderRunLine();
   renderWaitOptions();
@@ -465,8 +481,68 @@ function renderRecent() {
   box.replaceChildren(frag);
 }
 
-async function start() {
-  if (form.start.disabled) return;
+let queueDrawn = '';
+/** The runs that wait for their turn, with a way to take one out. */
+function renderQueue(busy) {
+  const box = form.queueBox;
+  const items = store.queue || [];
+  const key = JSON.stringify([items, busy]);
+  if (key === queueDrawn) return;
+  queueDrawn = key;
+  box.hidden = !items.length;
+  if (!items.length) { box.replaceChildren(); return; }
+  const head = h('div', 'section-head');
+  const t = h('h2', 'section-title', 'Queue');
+  t.id = 'queue-title';
+  head.append(t, h('span', 'muted', busy ? 'Starts when the active run is over' : 'Waiting to start'));
+  const list = h('ol', 'queue-list');
+  items.forEach((q, i) => {
+    const li = h('li', 'queue-item');
+    const text = h('div', 'queue-text');
+    text.append(h('span', 'queue-task clamp-2', q.params.task));
+    const d = q.params.depth && DEPTHS[q.params.depth];
+    const bits = [d ? d.label : q.params.maxRounds + ' rounds'];
+    if (q.params.format === 'summary') bits.push('one-page summary');
+    if (q.params.format === 'table') bits.push('comparison table');
+    if (q.params.mock) bits.push('mock');
+    text.append(h('span', 'lsub', bits.join(' · ')));
+    if (i === 0 && q.hold && !busy) text.append(h('span', 'queue-hold', 'Could not start: ' + q.hold + '. It is tried again every minute.'));
+    const rm = h('button', 'btn btn--small', 'Remove');
+    rm.type = 'button';
+    rm.setAttribute('aria-label', 'Remove from the queue: ' + q.params.task.slice(0, 80));
+    rm.addEventListener('click', async () => {
+      rm.disabled = true;
+      try { await api('/queue/' + encodeURIComponent(q.id), { method: 'DELETE' }); announce('Removed from the queue.'); }
+      catch (e) { announce('Could not remove: ' + e.message); }
+      await refreshQueue();
+      update();
+    });
+    li.append(text, rm);
+    list.append(li);
+  });
+  const kids = [head, list];
+  if (!busy) {
+    const go = h('button', 'btn', 'Start the queue now');
+    go.type = 'button';
+    go.addEventListener('click', async () => {
+      go.disabled = true;
+      try {
+        const j = await (await api('/queue/start', { method: 'POST' })).json();
+        await Promise.all([refreshRuns(), refreshQueue()]);
+        const a = activeRun();
+        if (a) onStarted(a.id);
+        else if (j.hold) announce('Could not start: ' + j.hold);
+      } catch (e) { announce('Could not start: ' + e.message); }
+      go.disabled = false;
+      update();
+    });
+    kids.push(go);
+  }
+  box.replaceChildren(...kids);
+}
+
+async function start(queued = false) {
+  if (queued ? form.queueBtn.disabled || form.queueBtn.hidden : form.start.disabled) return;
   const task = form.task.value.trim();
   if (!task) { message = 'Describe what the team should find out first.'; update(); form.task.focus(); return; }
   const body = { task, depth: selectedDepth() };
@@ -491,7 +567,7 @@ async function start() {
         body: cloudNotice(p.id, activeModel()) + ' You are asked this once for ' + providerLabel(p.id) + '.',
         confirm: 'Use ' + providerLabel(p.id),
       });
-      if (!ok) { form.start.focus(); return; }
+      if (!ok) { (queued ? form.queueBtn : form.start).focus(); return; }
       body.cloudAck = true;
     }
   }
@@ -499,13 +575,18 @@ async function start() {
   message = '';
   update();
   try {
+    if (queued) body.queue = true;
     const run = await (await api('/runs', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
-    await refreshRuns();
+    await Promise.all([refreshRuns(), refreshQueue()]);
     form.task.value = '';
     form.context.value = '';
     form.from.hidden = true;
     starting = false;
-    onStarted(run.id);
+    if (run.queued) {
+      announce(`Added to the queue, number ${run.position}. It starts when the active run is over.`);
+      update();
+      form.task.focus();
+    } else onStarted(run.id);
   } catch (e) {
     starting = false;
     message = 'Could not start: ' + e.message + (/no model/i.test(e.message) ? '. Connect a model in Settings, or use a mock run under Advanced.' : '');
