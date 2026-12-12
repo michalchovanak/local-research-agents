@@ -251,3 +251,20 @@ export function searchDocs(set: DocSet, queries: string[], max = 3, skip: Set<st
 
 export const passageAsPage = (p: DocPassage): FetchedPage => ({ url: p.url, title: p.parts > 1 ? `${p.title} (part ${p.part} of ${p.parts})` : p.title, text: p.text });
 export const passageAsResult = (p: DocPassage): SearchResult => ({ title: passageAsPage(p).title, url: p.url, snippet: p.text.replace(/\s+/g, ' ').slice(0, 200), source: DOC_SOURCE });
+
+/** A folder this small is read whole: the requester put every file there on purpose. */
+export const SMALL_DOC_SET = 8;
+
+/**
+ * The passages a scout reads for one question: the ones that match its words, and, in a small folder, the unread
+ * rest in file order. Questions the model writes often share no words with a short offer or a page of meeting notes.
+ */
+export function pickDocs(set: DocSet, queries: string[], max = 3, skip: Set<string> = new Set()): DocPassage[] {
+  const out = searchDocs(set, queries, max, skip);
+  if (set.passages.length > SMALL_DOC_SET) return out;
+  for (const p of set.passages) {
+    if (out.length >= max) break;
+    if (!skip.has(p.url) && !out.includes(p)) out.push(p);
+  }
+  return out;
+}

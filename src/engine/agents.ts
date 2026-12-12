@@ -4,7 +4,7 @@
 import { chat } from './llm.ts';
 import type { ChatMessage } from './llm.ts';
 import { extractJsonAll } from './json.ts';
-import { DOC_SOURCE, docLabel, isDocUrl, passageAsPage, searchDocs } from './docs.ts';
+import { DOC_SOURCE, docLabel, isDocUrl, passageAsPage, pickDocs } from './docs.ts';
 import type { DocPassage } from './docs.ts';
 import { RunAbort } from './abort.ts';
 import { fetchPage, SearchRateLimited, webSearch } from './tools.ts';
@@ -332,6 +332,7 @@ export function createLlmProvider(model: string): Provider {
   /** passages of the requester's documents that a scout has read (or is reading) in this run */
   const readDocParts = new Set<string>();
   const DOC_PASSAGES_PER_QUESTION = 2;
+  const MIN_DOC_CHARS = 20;
   const fetchedKeys = (ctx: Ctx): Set<string> => {
     const all = new Set(fetchedUrls);
     for (const n of ctx.notes()) {
@@ -391,7 +392,8 @@ export function createLlmProvider(model: string): Provider {
     const agent = st.agent;
     const dup = ctx.notes().find((n) => n.url === page.url);
     if (dup) return { reason: `a note on this page already exists (${dup.noteId})` };
-    if (page.text.trim().length < MIN_PAGE_CHARS) return { reason: 'page has almost no readable text' };
+    // a short file of the requester's own (a line of meeting notes) is still worth reading; a web page that short is not
+    if (page.text.trim().length < (isDocUrl(page.url) ? MIN_DOC_CHARS : MIN_PAGE_CHARS)) return { reason: 'page has almost no readable text' };
     ctx.status(agent, 'Reading the page for facts');
     // passages are chosen against the task, the question and the search query (not only the narrow question)
     const passages = selectPassages(page.text, { question: `${ctx.task} ${q.text}`, query }, { top: READER_CHUNKS });
@@ -626,7 +628,7 @@ export function createLlmProvider(model: string): Provider {
     let found: DocPassage[] = [];
     await ctx.callTool(agent, 'web_search', `${DOC_SOURCE}: ${q.text.slice(0, 100)}`, async () => {
       for (const n of ctx.notes()) if (isDocUrl(n.url)) readDocParts.add(n.url); // also those read before a pause
-      found = searchDocs(set, [q.text, ...queries], DOC_PASSAGES_PER_QUESTION, readDocParts);
+      found = pickDocs(set, [q.text, ...queries, ctx.task], DOC_PASSAGES_PER_QUESTION, readDocParts);
       for (const p of found) readDocParts.add(p.url); // claimed now, so the other lane does not read the same passage
       return { ok: true, summary: `${found.length} passage(s) in your documents`, text: '' };
     });

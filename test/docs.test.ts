@@ -81,6 +81,12 @@ test('the search: the passage that shares the question\'s words wins; a question
   assert.deepEqual(docs.searchDocs(set, ['quantum chromodynamics lattice simulations']), []);
   assert.deepEqual(docs.searchDocs(set, ['Atlas backup plan cost'], 3, new Set([hit[0].url])).map((p) => p.rel).includes('pricing.md'), false, 'a passage that was read is not offered again');
   assert.deepEqual(docs.searchDocs(set, ['the of and']), []);
+  // a small folder is read whole: what does not match is offered after what does, each passage once
+  const none = docs.pickDocs(set, ['quantum chromodynamics lattice simulations'], 2);
+  assert.equal(none.length, Math.min(2, set.passages.length));
+  const first = docs.pickDocs(set, ['What does the Atlas backup plan cost per seat?'], 1);
+  assert.equal(first[0].rel, 'pricing.md', 'a match comes first');
+  assert.deepEqual(docs.pickDocs(set, ['x y'], 9, new Set(set.passages.map((p) => p.url))), []);
 });
 
 test('the Sources list names the document, not a doc:// address', () => {

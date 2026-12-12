@@ -19,4 +19,4 @@ question takes minutes, so this is days of model time. If you run it on your mac
 ## Not verified yet
 
 - **Ollama and llama.cpp on a real machine.** The connected-server path was tested against LM Studio and one other OpenAI-compatible server. Ollama and llama.cpp use the same API but nobody has run them with this app yet.
-- **Comments and questions during a run, on a real model.** The human-in-the-loop flow was exercised mainly with the mock provider.
+- **Continuing a finished report, on a real model.** Questions before a run, answers, skips and comments during a run were run on a local Qwen model; "continue this report" was only run with the mock provider.
