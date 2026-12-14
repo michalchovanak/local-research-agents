@@ -287,9 +287,41 @@ function validatePageNote(v: unknown): PageNote | null {
 }
 
 /** a note as the section writer sees it: full body and verified quote; only notes with weakReasons carry a hedging cue */
+/** the judge reads the report up to this many characters; a longer one is shortened section by section, never cut at the end */
+const JUDGE_REPORT_CHARS = 44000;
+const READER_REPORT_CHARS = 30000;
+const REC_BODY_CHARS = 20000;
+export const SHORTENED_MARK = '[... this section is shortened here for length; the full report has the rest ...]';
+
+/**
+ * A report that is too long for one prompt keeps every section: each gets an equal share of `max`, what a short section
+ * does not use goes to the long ones, and a shortened section ends with SHORTENED_MARK. Cutting at the end instead made
+ * the judge report that "the report stops mid-sentence" and that the last sections were missing.
+ */
+export function fitReport(report: string, max: number): string {
+  const text = String(report);
+  if (text.length <= max) return text;
+  const parts = text.split(/\n(?=## )/);
+  const room = max - parts.length * (SHORTENED_MARK.length + 2);
+  let share = Math.floor(room / parts.length);
+  // two passes: what short sections leave over is shared among the long ones
+  const short = parts.filter((p) => p.length <= share);
+  const long = parts.length - short.length;
+  if (long > 0) share = Math.floor((room - short.reduce((a, p) => a + p.length, 0)) / long);
+  return parts
+    .map((p) => {
+      if (p.length <= share) return p;
+      const cut = p.slice(0, Math.max(200, share));
+      const end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('.\n'));
+      return (end > cut.length * 0.6 ? cut.slice(0, end + 1) : cut) + '\n' + SHORTENED_MARK;
+    })
+    .join('\n');
+}
+
 export function sectionNoteLine(n: Note, per: number): string {
   const cues = [n.verdict ?? 'unreviewed', `lens: ${n.lens ?? 'none'}`, `source: ${n.sourceType ?? 'other'}`, `published: ${n.published ?? 'undated'}`];
   if (n.weakReasons?.length) cues.push(`hedge: ${plainHedge(n.weakReasons, n.url)}`);
+  if (isDocUrl(n.url)) cues.push(`the requester's OWN document (${docLabel(n.url)}): write "your ..." (your backlog, your rulebook), never the requester's company in the third person, and never present it as outside evidence`);
   if (n.pinned) cues.push('the requester marked this note important: give it priority');
   return `[${n.noteId}] ${n.title} (${cues.join('; ')})\nurl: ${n.url}\n${n.body.slice(0, per)}` + (n.quote ? `\nquote: "${n.quote}"` : '');
 }
@@ -333,6 +365,7 @@ export function createLlmProvider(model: string): Provider {
   const readDocParts = new Set<string>();
   const DOC_PASSAGES_PER_QUESTION = 2;
   const MIN_DOC_CHARS = 20;
+  const DOC_PARTS_PER_FILE = 4;
   const fetchedKeys = (ctx: Ctx): Set<string> => {
     const all = new Set(fetchedUrls);
     for (const n of ctx.notes()) {
@@ -628,7 +661,12 @@ export function createLlmProvider(model: string): Provider {
     let found: DocPassage[] = [];
     await ctx.callTool(agent, 'web_search', `${DOC_SOURCE}: ${q.text.slice(0, 100)}`, async () => {
       for (const n of ctx.notes()) if (isDocUrl(n.url)) readDocParts.add(n.url); // also those read before a pause
-      found = pickDocs(set, [q.text, ...queries, ctx.task], DOC_PASSAGES_PER_QUESTION, readDocParts);
+      // one long file does not take over the run: after DOC_PARTS_PER_FILE of its passages the rest is left alone
+      const perFile = new Map<string, number>();
+      for (const u of readDocParts) perFile.set(u.replace(/#part-\d+$/, ''), (perFile.get(u.replace(/#part-\d+$/, '')) ?? 0) + 1);
+      const skip = new Set(readDocParts);
+      for (const x of set.passages) if ((perFile.get(x.url.replace(/#part-\d+$/, '')) ?? 0) >= DOC_PARTS_PER_FILE) skip.add(x.url);
+      found = pickDocs(set, [q.text, ...queries], DOC_PASSAGES_PER_QUESTION, skip);
       for (const p of found) readDocParts.add(p.url); // claimed now, so the other lane does not read the same passage
       return { ok: true, summary: `${found.length} passage(s) in your documents`, text: '' };
     });
@@ -877,7 +915,7 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${formatOutlineBlock(ctx.format)}Usable notes:\n${wrapUntrusted(list, 12000)}\n\n` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${formatOutlineBlock(ctx.format, ctx.task)}Usable notes:\n${wrapUntrusted(list, 12000)}\n\n` +
             (input.missing.length ? `Still missing according to the judge:\n${input.missing.slice(0, 6).map((m) => `- ${m}`).join('\n')}\n\n` : '') +
             (input.uncovered.length ? `Lenses without a usable note: ${input.uncovered.join(', ')}\n\n` : '') +
             `Reply with JSON only: {"title": "...", "sections": [{"heading": "...", "noteIds": ["n001"]}]}`,
@@ -909,13 +947,14 @@ export function createLlmProvider(model: string): Provider {
     },
 
     async recommend(ctx, sections, notes, opts) {
-      const body = sections.map((s) => `## ${s.heading}\n${s.text.slice(0, 1800)}`).join('\n\n');
+      const perSec = Math.max(900, Math.min(1800, Math.floor(REC_BODY_CHARS / Math.max(1, sections.length)) - 80)); // every section gets its share, the last ones too
+      const body = sections.map((s) => `## ${s.heading}\n${s.text.slice(0, perSec)}`).join('\n\n');
       const view = ctx.human?.();
       const block = requesterBlock(view);
       return editorCall(
         ctx,
         editorRecommendSystem(new Date(), !!block),
-        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${instructionBlock(view?.instructionsFor('Recommendation') ?? [])}${formatRecommendBlock(ctx.format)}Finished sections:\n${wrapUntrusted(body, 16000)}\n\nNotes cited in them:\n${notes.map((n) => `- ${n.noteId} (${n.verdict}${n.weakReasons?.length ? ', hedge: ' + plainHedge(n.weakReasons, n.url) : ''}): ${n.title}`).join('\n')}\n\n` +
+        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${instructionBlock(view?.instructionsFor('Recommendation') ?? [])}${formatRecommendBlock(ctx.format)}Finished sections:\n${wrapUntrusted(body, REC_BODY_CHARS + 2000)}\n\nNotes cited in them:\n${notes.map((n) => `- ${n.noteId} (${n.verdict}${n.weakReasons?.length ? ', hedge: ' + plainHedge(n.weakReasons, n.url) : ''}): ${n.title}`).join('\n')}\n\n` +
           (opts?.shorten
             ? `Your previous draft is below. Item(s) ${opts.shorten.items.join(', ')} have more than ${opts.shorten.maxSentences} sentences. Rewrite the WHOLE recommendation with at most ${opts.shorten.maxSentences} sentences per item: the action, the one or two strongest cited facts, the concrete first step. Drop the other facts. Keep the numbering.\n\nPrevious draft:\n${wrapUntrusted(opts.shorten.previous, 6000)}\n\nWrite the shortened recommendation now.`
             : `Today is ${todayInfo().iso}. Write the recommendation now: 4 to 6 numbered items, each at most 4 sentences.`),
@@ -925,7 +964,7 @@ export function createLlmProvider(model: string): Provider {
     async read(ctx, report) {
       const messages: ChatMessage[] = [
         { role: 'system', content: readerSystem() },
-        { role: 'user', content: `Report to read:\n${wrapUntrusted(stripGlossary(report), 14000)}\n\nReply with JSON only: {"terms": [{"term": "...", "explanation": "..."}], "unclear": ["..."]}` },
+        { role: 'user', content: `Report to read:\n${wrapUntrusted(fitReport(stripGlossary(report), READER_REPORT_CHARS), READER_REPORT_CHARS + 2000)}\n\nReply with JSON only: {"terms": [{"term": "...", "explanation": "..."}], "unclear": ["..."]}` },
       ];
       return askJson<ReaderResult | null>(ctx, 'reader', model, messages, validateReader, () => null);
     },
@@ -991,7 +1030,7 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${gaveUpBlock(ctx.gaveUp)}${formatJudgeBlock(ctx.format)}Report to judge:\n${wrapUntrusted(report, 14000)}\n\n` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${gaveUpBlock(ctx.gaveUp)}${formatJudgeBlock(ctx.format, ctx.task)}Report to judge:\n${wrapUntrusted(fitReport(report, JUDGE_REPORT_CHARS), JUDGE_REPORT_CHARS + 2000)}\n\n` +
             `Reply with JSON only: {"score": 0-10, "missing": ["research question", ...]}`,
         },
       ];

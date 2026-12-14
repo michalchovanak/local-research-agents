@@ -7,7 +7,7 @@ import { mapPool, parallelism } from './parallel.ts';
 import { normForQuote } from './pages.ts';
 import { excessSentences, fixCitationSpacing, normalizeCitations, numbersToDigits, overlongItems, polishText, REC_MAX_SENTENCES, sanitizeCitations, stripFences } from './report.ts';
 import { dedupSections } from './dedup.ts';
-import { COMPARISON_HEADING, SUMMARY_MAX_SECTIONS, TABLE_MAX_NOTES, hasTable, outsideTables } from './format.ts';
+import { COMPARISON_HEADING, SUMMARY_MAX_SECTIONS, TABLE_MAX_NOTES, hasTable, outsideTables, wantsTable } from './format.ts';
 import type { DedupOutput } from './dedup.ts';
 import type { SectionCache } from './store.ts';
 import type { Ctx, Note, OutlineInput, Provider, RawOutline, SectionHint } from './types.ts';
@@ -163,9 +163,21 @@ export function isGateReason(m: string): boolean {
   return /^(Round \d+:|Only \d+ |Lens not covered|The report (draws|cites)|Support the report with more|Requester input:)/.test(m.trim());
 }
 
+/**
+ * The judge sometimes opens an item with a remark on the report ("The report never delivers the table. What public
+ * evidence ranks ...?", "Canva is absent from the report. What does Canva publish ...?"). The reader of the report wants
+ * the open question only, so everything before the first question sentence is dropped. An item with no question stays.
+ */
+export function openQuestion(item: string): string {
+  const text = item.replace(/\s+/g, ' ').trim();
+  const sentences = text.split(/(?<=[.?!])\s+(?=[A-Z])/);
+  const i = sentences.findIndex((s) => /^(What|Which|How|Who|Where|When|Why|Is|Are|Does|Do|Did|Has|Have|Can)\b/.test(s));
+  return i > 0 && /\b(the|this) report\b|\blens is\b/i.test(sentences.slice(0, i).join(' ')) ? sentences.slice(i).join(' ') : text;
+}
+
 /** Deterministic text for "What we could not find out" when no note is assigned to it. */
 export function notFoundText(missing: string[], uncovered: string[], assumptions: string[] = [], gaveUp: string[] = []): string {
-  const qs = missing.filter((m) => m.trim() && !isGateReason(m)).slice(0, 6);
+  const qs = missing.filter((m) => m.trim() && !isGateReason(m)).map(openQuestion).slice(0, 6);
   const parts: string[] = [];
   if (gaveUp.length) parts.push('The team searched for these in two rounds and found no usable source, so it stopped asking:\n\n' + gaveUp.slice(0, 8).map((q) => `- ${q.replace(/\s+/g, ' ').trim()}`).join('\n'));
   if (uncovered.length) parts.push(`No usable source has been found yet for: ${uncovered.map((l) => LENS_HEADINGS[l] ?? l).join('; ')}.`);
@@ -227,7 +239,7 @@ async function getOutline(env: ComposeEnv, usable: Note[], input: OutlineInput):
     }
   }
   const outline = validateOutline(raw, usable, ctx.task, ctx.format === 'summary' ? SUMMARY_MAX_SECTIONS : MAX_SECTIONS);
-  if (ctx.format === 'table' && usable.length) {
+  if (wantsTable(ctx.format, ctx.task) && usable.length) {
     // the table is the engine's own section, in front: written from the strongest notes (pinned and kept first)
     const rank = (n: Note) => (n.pinned ? 0 : 2) + (n.verdict === 'keep' ? 0 : 1);
     const ids = [...usable].sort((a, b) => rank(a) - rank(b) || idNum(a.noteId) - idNum(b.noteId)).slice(0, TABLE_MAX_NOTES).map((n) => n.noteId).sort(byIdAsc);

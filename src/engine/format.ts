@@ -18,8 +18,21 @@ export function parseFormat(v: unknown): { ok: true; format: ReportFormat } | { 
   return { ok: false, error: `format must be one of: ${FORMATS.join(', ')}` };
 }
 
-/** Lines for the outline prompt (user message). Empty for a full report. */
-export function formatOutlineBlock(f: ReportFormat | null | undefined): string {
+/** Does the task itself ask for a table ("end with a comparison table", "compare them in a table")? */
+export function taskAsksTable(task: string | null | undefined): boolean {
+  return /\b(comparison|comparative|summary|side[- ]by[- ]side)\s+(table|matrix)\b|\b(in|as|with) a table\b|\btable (of|that|which|comparing|with)\b/i.test(String(task ?? ''));
+}
+
+/** A full report whose task asks for a table gets the engine's table section too; the rest of the report stays as it is. */
+export function wantsTable(f: ReportFormat | null | undefined, task?: string | null): boolean {
+  return f === 'table' || ((f ?? 'report') === 'report' && taskAsksTable(task));
+}
+
+const TABLE_IN_REPORT = `The task asks for a comparison table. The engine adds a section "${COMPARISON_HEADING}" with the table itself: do not plan a comparison or table section of your own, and do not put the word "table" in a heading.\n\n`;
+
+/** Lines for the outline prompt (user message). Empty for a full report whose task asks for no table. */
+export function formatOutlineBlock(f: ReportFormat | null | undefined, task?: string | null): string {
+  if ((f ?? 'report') === 'report' && taskAsksTable(task)) return TABLE_IN_REPORT;
   if (f === 'summary') return `Result wanted by the requester: a ONE-PAGE SUMMARY. Plan at most ${SUMMARY_MAX_SECTIONS - 1} sections besides the last one, each around the notes that matter most for the task. This replaces "5 to 8 sections".\n\n`;
   if (f === 'table') return `Result wanted by the requester: a COMPARISON TABLE. The engine adds a section "${COMPARISON_HEADING}" with the table itself; plan the other sections as usual, but short, and do not plan a comparison section of your own.\n\n`;
   return '';
@@ -51,7 +64,8 @@ export function formatRecommendBlock(f: ReportFormat | null | undefined): string
 }
 
 /** Lines for the judge. */
-export function formatJudgeBlock(f: ReportFormat | null | undefined): string {
+export function formatJudgeBlock(f: ReportFormat | null | undefined, task?: string | null): string {
+  if ((f ?? 'report') === 'report' && taskAsksTable(task)) return `The task asks for a comparison table. The report must contain one, with cited cells; lower the score when it is missing. Cells that say "not stated" are honest gaps, not errors.\n\n`;
   if (f === 'summary') return `The requester asked for a one-page summary. Judge it as one: never lower the score because the report is short or because a section is brief, and do not list "more detail" as missing. Lower it when it is longer than a page or padded.\n\n`;
   if (f === 'table') return `The requester asked for a comparison table. The report must contain a table that compares the options side by side, with cited cells; lower the score when it is missing, when cells have no citation, or when the options are only compared in prose. Cells that say "not stated" are honest gaps, not errors.\n\n`;
   return '';

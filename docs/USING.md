@@ -27,7 +27,8 @@ The **New research** form holds only what you decide for one run:
   keep it brief. The choice is remembered for the next run.
 - **Result**: a full report, a one-page summary (the recommendation and at most three short
   sections) or a comparison table (the options as rows, with the source of every cell). Say what
-  you want to know in the task and choose the shape here. Whatever you choose, the report does not
+  you want to know in the task and choose the shape here. A full report whose task asks for a
+  comparison table gets the table as one more section. Whatever you choose, the report does not
   open with background or close with "future research".
 - **Depth**, and under **Advanced** the number of rounds, the minutes and how long the team waits
   for your answers.

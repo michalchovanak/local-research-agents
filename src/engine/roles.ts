@@ -242,6 +242,7 @@ export function readerSystem(now: Date = new Date()): string {
 export function judgeSystem(now: Date = new Date(), withRequester = false, opts: { focus?: Focus | null; gaveUp?: boolean } = {}): string {
   return (
     `${common(now)}\n\nRole: judge. Score how well the report answers the task from 0 (useless) to 10 (complete, well supported, ready to use). ` +
+    `A line in square brackets saying a section is shortened here for length is the engine's, not the report's: the full report has that text, so never call the report cut off or incomplete because of it. ` +
     `Check: the recommendation comes first, as steps in priority order; the text is plain for a newcomer; specific tools, prices and numbers are named; ` +
     `every claim cites note ids like [n003], one id per bracket; gaps are stated as "not known from the sources". ` +
     `Score down vague or padded writing, filler, hype, rhetorical questions, and any claim that has no citation or that the notes do not support. ` +

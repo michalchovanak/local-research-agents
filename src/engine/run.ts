@@ -12,7 +12,7 @@ import type { Focus } from './lenses.ts';
 import type { ReportFormat } from './format.ts';
 import { GapTracker, giveUpLine } from './gaps.ts';
 import { appendGlossary, appendSources, cleanTerms, stripGlossaryCitations, stripSources } from './report.ts';
-import { assemble, buildDraft, dedupDoc, isGateReason, reviseSections } from './compose.ts';
+import { NOT_FOUND_HEADING, assemble, buildDraft, dedupDoc, isGateReason, notFoundText, reviseSections } from './compose.ts';
 import type { ComposeEnv, DedupResult } from './compose.ts';
 import { chaseFollowups } from './followups.ts';
 import { finishModeration, moderate } from './moderator.ts';
@@ -473,6 +473,17 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
     h.emit('judge.verdict', 'judge', { round, score: verdict.score, done, missing: done ? [] : verdict.missing, lensesCovered: verdict.lensesCovered });
     if (done) return 'done';
     missing = judged; // the judge's own list (before the engine's gate reasons were added)
+    if (roundsLeft <= 0) {
+      // the last round: the report still lists what the round before left open. The engine's own list is rewritten from
+      // this verdict, so the reader sees what is open now. A list the editor wrote from notes is left as it is.
+      const nf = doc.sections.find((s) => s.heading === NOT_FOUND_HEADING && s.source === 'static');
+      const fresh = notFoundText(ctx.gaps.filterOpen(missing).filter((m) => !isGateReason(m)), outlineInput.uncovered, outlineInput.assumptions, ctx.gaps.gaveUp());
+      if (nf && nf.text !== fresh && text.includes(nf.text)) {
+        text = text.replace(nf.text, () => fresh);
+        nf.text = fresh;
+        h.emit('report.updated', 'editor', writeReport(h, text));
+      }
+    }
     if (roundsLeft > 0) {
       save('plan', n + 1); // the round is over: a pause from here on goes on with the next one
       await askHumanQuestions(h, ctx, p, 'verdict', { missing, score: verdict.score });

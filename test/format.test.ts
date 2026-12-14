@@ -107,3 +107,15 @@ test('a mock run with format "table": the report opens with the recommendation, 
   assert.equal(plain.run.format, undefined, 'a full report stores no format');
   assert.ok(!/^## Comparison$/m.test(readReport(plain.run.id)));
 });
+
+test('the last round: "What we could not find out" lists what the last verdict left open, and a task that asks for a table gets one', async () => {
+  const h = startRun({ task: 'Which note app should a small team pick? End with a comparison table of the options.', maxRounds: 2, maxMinutes: 5, mock: true, intakeWaitSec: 0 });
+  await finished(h.run.id);
+  const rep = readReport(h.run.id) ?? '';
+  const open = rep.slice(rep.indexOf('## What we could not find out'), rep.indexOf('## Sources'));
+  assert.match(open, /\(round 2\)/, 'the open questions of the last verdict');
+  assert.doesNotMatch(open, /\(round 1\)/, 'not those of the round before');
+  assert.ok(fmt.hasTable(rep), 'the full report holds the table the task asked for');
+  const updates = readEvents(h.run.id).filter((e) => e.type === 'report.updated');
+  assert.ok(updates.length >= 3, 'the refreshed report is a new version');
+});
