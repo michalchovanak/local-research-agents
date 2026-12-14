@@ -98,6 +98,17 @@ export const RE_HR = /^\s{0,3}([-*_])(\s*\1){2,}\s*$/;
 export const RE_LI = /^\s*([-*+]|\d{1,3}[.)])\s+(.*)$/;
 export const RE_QUOTE = /^\s{0,3}>\s?(.*)$/;
 
+export const RE_TROW = /^\s*\|.*\|\s*$/;
+export const RE_TSEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+/** How many lines the table that starts at line i has (header, a row of dashes, rows), or 0. `at(k)` is the text of line k. */
+export function tableLen(at, i) {
+  if (!RE_TROW.test(at(i) ?? '') || !RE_TSEP.test(at(i + 1) ?? '')) return 0;
+  let n = 2;
+  while (RE_TROW.test(at(i + n) ?? '')) n++;
+  return n;
+}
+export const tableCells = (line) => line.trim().replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, '|'));
+
 export function startsBlock(line) {
   return RE_FENCE.test(line) || RE_HEAD.test(line) || RE_HR.test(line) || RE_LI.test(line) || RE_QUOTE.test(line);
 }
@@ -122,6 +133,28 @@ export function renderMarkdown(src, opts = {}) {
       code.textContent = buf.join('\n');
       pre.append(code);
       frag.append(pre);
+      continue;
+    }
+    const tl = tableLen((k) => lines[k], i);
+    if (tl) {
+      const wrap = el('div', 'md-table');
+      const table = el('table');
+      const head = el('thead');
+      const hr = el('tr');
+      const cols = tableCells(lines[i]);
+      for (const c of cols) { const th = el('th'); th.scope = 'col'; inline(c, th, opts); hr.append(th); }
+      head.append(hr);
+      const body = el('tbody');
+      for (let k = i + 2; k < i + tl; k++) {
+        const tr = el('tr');
+        const cells = tableCells(lines[k]);
+        for (let c = 0; c < cols.length; c++) { const td = el(c === 0 ? 'th' : 'td'); if (c === 0) td.scope = 'row'; inline(cells[c] ?? '', td, opts); tr.append(td); }
+        body.append(tr);
+      }
+      table.append(head, body);
+      wrap.append(table);
+      frag.append(wrap);
+      i += tl;
       continue;
     }
     let m = RE_HEAD.exec(line);
@@ -166,7 +199,7 @@ export function renderMarkdown(src, opts = {}) {
       continue;
     }
     const buf = [];
-    while (i < lines.length && lines[i].trim() && (buf.length === 0 || !startsBlock(lines[i]))) buf.push(lines[i++].trim());
+    while (i < lines.length && lines[i].trim() && (buf.length === 0 || (!startsBlock(lines[i]) && !tableLen((k) => lines[k], i)))) buf.push(lines[i++].trim());
     const p = el('p');
     inline(buf.join(' '), p, opts);
     frag.append(p);

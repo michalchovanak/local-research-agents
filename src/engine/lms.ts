@@ -243,6 +243,26 @@ export async function loadModel(model: unknown, contextLength: unknown): Promise
   return getModelState();
 }
 
+/**
+ * Unloads only the models this session loaded (never one the person loaded themselves). Used when a run is paused, so the
+ * memory is free for something else. Returns the keys that were unloaded; failures are logged and skipped.
+ */
+export async function unloadOurModels(): Promise<string[]> {
+  if (!localServerManaged()) return [];
+  const out: string[] = [];
+  for (const key of [...loadedByUs]) {
+    try {
+      await runner(['unload', key], 2 * 60_000);
+      loadedByUs.delete(key);
+      if (lastLoaded === key) lastLoaded = null;
+      out.push(key);
+    } catch (e) {
+      console.error('unload failed:', shortError(e));
+    }
+  }
+  return out;
+}
+
 export async function unloadModels(): Promise<ModelState> {
   if (!localServerManaged()) throw new LmsError(409, noControlMessage(localServer()));
   await ensureFree();

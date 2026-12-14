@@ -2,6 +2,8 @@
 
 import type { HumanView, RawAsked, RawTriage } from './human.ts';
 import type { Focus } from './lenses.ts';
+import type { DocSet } from './docs.ts';
+import type { ReportFormat } from './format.ts';
 
 export type Role = 'scout' | 'skeptic' | 'editor' | 'reader' | 'judge';
 
@@ -23,6 +25,8 @@ export const AGENTS: AgentDef[] = [
 
 export type EventType =
   | 'run.started'
+  | 'run.paused'
+  | 'run.resumed'
   | 'round.started'
   | 'agent.moved'
   | 'agent.status'
@@ -51,6 +55,7 @@ export type EventType =
   | 'run.finished';
 
 export type FinishReason = 'done' | 'max_rounds' | 'max_time' | 'stopped' | 'error';
+export type PauseReason = 'user' | 'interrupted' | 'model' | 'shutdown';
 export type Verdict = 'keep' | 'weak' | 'reject';
 
 export interface WoaEvent {
@@ -65,7 +70,8 @@ export interface WoaEvent {
 export interface Run {
   id: string;
   task: string;
-  status: 'running' | 'finished';
+  /** `paused`: not working, its state is in the run folder (state.json) and it can be resumed */
+  status: 'running' | 'finished' | 'paused';
   reason: FinishReason | null;
   startedAt: string;
   finishedAt: string | null;
@@ -98,6 +104,15 @@ export interface Run {
   continuedFrom?: string;
   /** the requester's research focus: lens id -> 'more' | 'less'; absent or null = every lens normal (additive) */
   focus?: Focus | null;
+  /** a folder of the requester's own documents the scouts may quote from (absolute path; additive) */
+  docsDir?: string;
+  /** when the run was paused, and why: you asked, the app was closed or crashed, or the model server went away (additive) */
+  pausedAt?: string | null;
+  pauseReason?: PauseReason | null;
+  /** time the run has worked so far, without its pauses (set when it pauses; the time limit counts this) */
+  elapsedMs?: number;
+  /** the shape of the result: a full report (absent), a one-page summary or a comparison table (additive) */
+  format?: ReportFormat;
   /** the reader's own highlights and notes on the report; added to the library list and the run view, never saved in run.json (additive) */
   annotationCount?: number;
 }
@@ -222,6 +237,12 @@ export interface Ctx {
   readonly focus?: Focus | null;
   /** judge items that were researched in two rounds without a new kept note and are not asked again (absent = none) */
   readonly gaveUp?: string[];
+  /** the shape of the result the requester chose (absent = a full report) */
+  readonly format?: ReportFormat;
+  /** the requester's own documents, read when the run started (absent = none) */
+  docs?: DocSet | null;
+  /** a scout has finished one of its questions (the run's checkpoint records it, so a resumed run does not research it again) */
+  onQuestionDone?: (agent: string, q: Question) => void;
   /** a lane of concurrent work failed: tell the other lanes to stop at once (the pool rethrows the first error) */
   cancelLanes?(e: unknown): void;
   /** the share of the run's time budget that is still left, 1 = all of it, 0 = none (absent in read-only contexts: treat as 1) */
@@ -281,6 +302,8 @@ export interface SectionInput {
   gaveUp?: string[];
   /** notes the moderator added to this section after the first draft; every one must be cited (see moderator.ts) */
   hints?: SectionHint[];
+  /** this section is the comparison table (format "table"): the body is one Markdown table */
+  table?: boolean;
 }
 
 export interface SectionHint {

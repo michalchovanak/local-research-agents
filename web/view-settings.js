@@ -1,8 +1,8 @@
 // SETTINGS: one page for everything that is not decided per run. Four sections with anchors (#/settings/model, /search, /team, /steps).
 // Layout like System Settings: grouped inset lists, label (and one line of explanation) on the left, the control on the right.
 // Settings are saved as they change (PUT /api/settings). An API key is write-only: it goes to the server once and is never shown again.
-import { h, api, store, subscribe, notify, announce, icon, btn, refreshProviders, refreshConfig, refreshModel, refreshServices, refreshSettings, activeProvider, activeModel, providerInfo, providerLabel, isCloud, localServerId, localServerLabel, localServerName, isThisComputer, LOCAL_SERVERS, SPLASH_COMMAND } from './core.js';
-import { ui, effectiveSource, changeSource, setActive, modelAction, loadCloudModels, modelStatus, searchStatus, modelName, fmtSize, defaultPick, runIsActive } from './model.js';
+import { h, api, store, subscribe, notify, announce, icon, btn, refreshProviders, refreshConfig, refreshModel, refreshServices, refreshSettings, refreshSearch, activeProvider, activeModel, providerInfo, providerLabel, isCloud, localServerId, localServerLabel, localServerName, isThisComputer, LOCAL_SERVERS, SPLASH_COMMAND } from './core.js';
+import { ui, effectiveSource, changeSource, setActive, modelAction, loadCloudModels, modelStatus, searchStatus, SEARCH_NAMES, modelName, fmtSize, defaultPick, runIsActive } from './model.js';
 import { fitOf, FIT_LABEL, betterPick, offerDownload, downloadRunning, refreshHardware, needsModel, recommendationCard, cardKey } from './recommend.js';
 
 const SECTIONS = [
@@ -44,6 +44,7 @@ export function showSettings(sec) {
   refreshSettings();
   refreshProviders();
   refreshServices();
+  refreshSearch();
   refreshModel();
   refreshHardware();
   wantScroll = sec ? section : '';
@@ -216,6 +217,7 @@ async function save(key, value, extra) {
       timers[key] = setTimeout(() => { if (notes[key] && notes[key].tone === 'ok') { delete notes[key]; notify(); } }, 2500);
     }
     announce('Saved');
+    if (key === 'LRA_SEARCH' || key === 'LRA_SEARCH_FALLBACK') await Promise.all([refreshSearch(), refreshConfig(), refreshServices()]);
     if (LOCAL_KEYS.includes(key)) { await Promise.all([refreshModel(), refreshConfig(), refreshServices()]); refreshHardware(); }
   } catch (e) {
     notes[key] = { tone: 'error', text: 'Not saved: ' + e.message };
@@ -521,11 +523,88 @@ async function removeKey(p) {
   notify();
 }
 
+/** The Brave Search key: checked with one search, stored like the cloud keys, never shown again. */
+function braveRow(off) {
+  const b = store.search && store.search.brave;
+  if (!b) return null;
+  const desc = [keyStatus(b)];
+  if (b.source === 'env') desc.push(' To change or remove it, change it where it is set and restart the app.');
+  else if (!b.configured) {
+    const a = h('a', 'textlink', b.keyUrl.replace(/^https:\/\//, ''));
+    a.href = b.keyUrl;
+    a.target = '_blank';
+    a.rel = 'noopener noreferrer';
+    desc.push(' Brave Search is an official search API with your own key. Create one at ', a, '. With a key, your search words go to Brave and count against that key’s plan.');
+  } else desc.push(' Paste a new key to replace it.');
+  const kn = notes.brave;
+  const note = kn ? h('p', 'row-note row-note--' + kn.tone, kn.text) : keyBusy.id === 'brave' ? h('p', 'row-note', 'Checking with Brave Search…') : null;
+  if (note) note.setAttribute('role', kn && kn.tone === 'error' ? 'alert' : 'status');
+  return row('Brave Search key', desc, (l, d) => {
+    if (b.source === 'env') return null;
+    const f = h('form', 'keyform');
+    f.noValidate = true;
+    const input = h('input', 'field-in');
+    input.type = 'password';
+    input.dataset.fid = 'key-brave';
+    input.dataset.keep = '1';
+    input.setAttribute('aria-labelledby', l);
+    input.setAttribute('aria-describedby', d);
+    input.autocomplete = 'off';
+    input.spellcheck = false;
+    input.setAttribute('autocapitalize', 'off');
+    input.placeholder = b.configured ? 'New key' : 'Paste your key';
+    input.maxLength = 600;
+    input.disabled = !!keyBusy.id || off;
+    const add = h('button', 'btn btn--primary', b.configured ? 'Replace' : 'Add key');
+    add.type = 'submit';
+    add.disabled = !!keyBusy.id || off;
+    f.append(input, add);
+    if (b.configured) {
+      const rm = h('button', 'btn', 'Remove');
+      rm.type = 'button';
+      rm.disabled = !!keyBusy.id || off;
+      rm.addEventListener('click', () => braveKeyRequest('DELETE'));
+      f.append(rm);
+    }
+    f.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const key = input.value.trim();
+      input.value = ''; // never kept in the page
+      if (key) braveKeyRequest('PUT', key);
+    });
+    return f;
+  }, { note });
+}
+
+async function braveKeyRequest(method, key) {
+  keyBusy.id = 'brave';
+  delete notes.brave;
+  notify();
+  try {
+    store.search = await (await api('/search/brave/key', method === 'PUT' ? { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify({ key }) } : { method })).json();
+    notes.brave = { tone: 'ok', text: method === 'PUT' ? 'Saved. The key was checked and stored; it will not be shown again.' : 'Key removed.' };
+    announce(method === 'PUT' ? 'Key saved' : 'Key removed');
+  } catch (e) {
+    notes.brave = { tone: 'error', text: e.message };
+  }
+  keyBusy.id = '';
+  await Promise.all([refreshSearch(), refreshConfig(), refreshServices()]);
+  notify();
+}
+
 function searchSection(S, off) {
   const rows = [];
   rows.push(stateRow('Status', searchStatus()));
   const eng = S.LRA_SEARCH;
-  rows.push(row('Search engine', 'DuckDuckGo needs nothing set up. SearXNG is steadier for long research: it runs in a local container (Docker or OrbStack) that you create once with the command npm run searxng. If it is not available the app uses DuckDuckGo.', (l, d) => segmented([['searxng', 'SearXNG'], ['ddg', 'DuckDuckGo']], eng.value, (v) => save('LRA_SEARCH', v), { labelId: l, descId: d, fid: 'search', disabled: off || eng.locked }), { tag: 'Applies after restart', note: noteFor('LRA_SEARCH', eng) }));
+  rows.push(row('Search engine', 'DuckDuckGo needs nothing set up. SearXNG is steadier for long research: it runs in a local container (Docker or OrbStack) that you create once with the command npm run searxng. Brave Search is an official API and needs your own key, below.', (l, d) => segmented([['searxng', 'SearXNG'], ['brave', 'Brave Search'], ['ddg', 'DuckDuckGo']], eng.value, (v) => save('LRA_SEARCH', v), { labelId: l, descId: d, fid: 'search', disabled: off || eng.locked }), { tag: 'Applies after restart', note: noteFor('LRA_SEARCH', eng) }));
+  rows.push(braveRow(off));
+  const fb = S.LRA_SEARCH_FALLBACK;
+  if (fb) {
+    const order = (store.search && store.search.order) || [];
+    const others = order.slice(1).map((e) => SEARCH_NAMES[e]);
+    const now = fb.value ? (others.length ? 'Now: ' + SEARCH_NAMES[order[0]] + ', then ' + others.join(', then ') + '. ' : '') : '';
+    rows.push(row('Use another engine when one fails', now + 'When the engine is blocked, rate-limited or down, the search goes to the next one you have set up, and DuckDuckGo last, so a long run does not stop on one engine. Off asks only the chosen engine.', (l, d) => toggle(fb.value, (v) => save('LRA_SEARCH_FALLBACK', v), { labelId: l, descId: d, fid: 'fallback', disabled: off || fb.locked }), { note: noteFor('LRA_SEARCH_FALLBACK', fb) }));
+  }
   const ex = S.LRA_EXTRA_SOURCES;
   const names = { arxiv: 'arXiv', openalex: 'OpenAlex', hn: 'Hacker News' };
   const on = ex.value.length > 0;
@@ -567,7 +646,7 @@ function stepsSection(S, off) {
 
 function signature() {
   return JSON.stringify([
-    store.settings, store.providers, store.config && [store.config.llmUrl, store.config.localServer], modelStatus(), searchStatus(), store.modelState && [store.modelState.server, store.modelState.serverRunning, store.modelState.lmsAvailable, store.modelState.available, store.modelState.loaded, store.modelState.selected],
+    store.settings, store.providers, store.search, store.config && [store.config.llmUrl, store.config.localServer], modelStatus(), searchStatus(), store.modelState && [store.modelState.server, store.modelState.serverRunning, store.modelState.lmsAvailable, store.modelState.available, store.modelState.loaded, store.modelState.selected],
     store.providerModels, ui, notes, saving, keyBusy, section, runIsActive(), cardKey(), betterPick() && betterPick().id, downloadRunning(),
   ]);
 }

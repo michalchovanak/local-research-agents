@@ -16,6 +16,8 @@ import { MAX_INTAKE_WAIT_SEC, humanName, intakeWaitDefault } from './human.ts';
 import { LOCAL_SERVERS, normalizeBaseUrl, parseLocalServer } from './local-server.ts';
 import { EXTRA_SOURCES, enabledSources } from './sources.ts';
 import { AGENTS } from './types.ts';
+import { chosenEngine } from './services.ts';
+import { fallbackEnabled } from './tools.ts';
 import { MAX_TOKENS_MAX, MAX_TOKENS_MIN, TEMPERATURE_MAX, maxTokensSetting, temperatureSetting } from './inference.ts';
 
 export type Apply = 'next-run' | 'restart';
@@ -139,10 +141,16 @@ const DEFS: Def[] = [
   } satisfies Def<number> as Def,
   {
     key: 'LRA_SEARCH', apply: 'restart', default: 'ddg',
-    fromRaw: (raw) => (raw.trim().toLowerCase() === 'searxng' ? 'searxng' : 'ddg'),
-    check: (i) => (i === 'searxng' || i === 'ddg' ? { ok: true, value: i } : { ok: false, error: 'the search engine must be "searxng" or "ddg"' }),
+    fromRaw: (raw) => chosenEngine({ LRA_SEARCH: raw }),
+    check: (i) => (i === 'searxng' || i === 'ddg' || i === 'brave' ? { ok: true, value: i } : { ok: false, error: 'the search engine must be "searxng", "brave" or "ddg"' }),
     toRaw: (v) => String(v),
   } satisfies Def<string> as Def,
+  {
+    key: 'LRA_SEARCH_FALLBACK', apply: 'next-run', default: true,
+    fromRaw: (raw) => fallbackEnabled({ LRA_SEARCH_FALLBACK: raw }),
+    check: (i) => (typeof i === 'boolean' ? { ok: true, value: i } : { ok: false, error: 'the search fallback must be true or false' }),
+    toRaw: (v) => (v ? null : '0'),
+  } satisfies Def<boolean> as Def,
   {
     key: 'LRA_EXTRA_SOURCES', apply: 'next-run', default: [...EXTRA_SOURCES],
     fromRaw: (raw) => enabledSources(raw),

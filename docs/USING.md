@@ -14,11 +14,32 @@ The **New research** form holds only what you decide for one run:
 - **The task**: what you want to find out.
 - **Your context**: what the team cannot know, such as budget, region, team size or the tools you
   already use. The team treats it as fact and marks it in the report as coming from you.
+- **Your documents**: the full path of a folder with PDFs, Markdown, text or HTML files (up to 200
+  files, sub-folders included). The team reads the folder when the run starts and says how many
+  files it could use. For every question the scouts first look for the passages that match it (a folder
+  of up to 8 passages is read whole, match or not) and save notes from them, with a quote, like from a web page; the report cites them and the Sources
+  list names the file and the part. Nothing is uploaded or indexed; with a cloud model the passages
+  a scout reads are sent to that provider like any page text. PDFs need a text layer (a scan
+  without one is skipped) and are read with `pdftotext` when it is installed, else with macOS's own
+  PDF reader.
 - **Focus**: for each of six angles (what others do, studies and reports, new tools and technology,
   where it is heading, costs and prices, legal and risks) you can ask the team to go deeper or to
   keep it brief. The choice is remembered for the next run.
+- **Result**: a full report, a one-page summary (the recommendation and at most three short
+  sections) or a comparison table (the options as rows, with the source of every cell). Say what
+  you want to know in the task and choose the shape here. A full report whose task asks for a
+  comparison table gets the table as one more section. Whatever you choose, the report does not
+  open with background or close with "future research".
 - **Depth**, and under **Advanced** the number of rounds, the minutes and how long the team waits
   for your answers.
+
+While a run is working, **Add to queue** puts the task in a queue under the form. The queued runs
+start one after another as each run finishes, so several can go through a night. A run from the
+queue does not wait for your answers at its start: it writes down its assumptions and goes on. If
+its turn comes and it cannot start (no model is loaded, for example), it stays first in the queue
+with the reason and is tried again every minute. A paused run does not start the queue; the queue
+goes on when that run is resumed and finishes, or is stopped. The queue is kept across a restart
+and waits there until you press **Start the queue now**.
 
 To run an earlier task again, use **Start again**: it is in each row of the library, under the task
 on a report, and at the end of a run that stopped early or failed. It opens this form with that
@@ -36,6 +57,13 @@ mock switch are not copied.
   editor decides what that changes, and it can send the team into another round.
 - **Questions about public facts:** the scouts look those up themselves. If one reaches your desk
   anyway, it says that the team searched and could not find it.
+- **Pause:** **Pause** in the live view lets the team finish the step it is in and then stops the
+  work without ending the run. A model the app loaded itself is unloaded, so the computer is free.
+  **Resume** goes on from the same step with the same notes; the time limit counts only the time
+  worked. A paused run is in the library under *Running or paused*, and another run can be started
+  meanwhile. Closing the app pauses the active run too, and a run that was cut off by a crash or a
+  restart is found paused the next time, not lost. If the model server goes away in the middle of a
+  run, the run pauses and says so. **Stop** on a paused run ends it with the report it has.
 - **After the run:** continue a finished report with new instructions instead of starting over.
 
 **Your desk** is the one place for the team's questions, your answers, the assumptions it made and
@@ -86,7 +114,7 @@ engine). The page has four sections:
   the team uses its own (low for checking and planning, a little higher for writing); set a number
   only if your model recommends one. **Longest reply**: the most tokens the model may write in one
   reply; a low number cuts replies short. The context window stays where you start the model server.
-- **Search**: the engine (SearXNG or DuckDuckGo) and whether arXiv, OpenAlex and Hacker News are
+- **Search**: the engine (SearXNG, Brave Search or DuckDuckGo), the Brave Search key, whether another engine is used when one fails, and whether arXiv, OpenAlex and Hacker News are
   searched too.
 - **Team**: the names of the six agents, your name, and how long the team waits for your answers.
 - **Research steps**: follow-up questions (0 to 2), the look for unused findings, and scouts

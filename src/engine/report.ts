@@ -1,6 +1,7 @@
 // Deterministic report post-processing done by the engine, never by the model:
 // heading normalisation and the "Terms explained" glossary.
 
+import { docLabel, isDocUrl } from './docs.ts';
 import type { Fact, AssumptionView } from './human.ts';
 import type { GlossaryTerm, Note } from './types.ts';
 
@@ -234,11 +235,12 @@ export function appendSources(report: string, notes: Note[], human?: SourcesHuma
   for (const id of citedInOrder(body)) {
     const n = byId.get(id);
     if (!n) continue;
-    const host = hostOfUrl(n.url);
+    const own = isDocUrl(n.url);
+    const host = own ? 'your document' : hostOfUrl(n.url);
     const title = oneLine(n.title).replace(/[\[\]]/g, '');
     const where = `${host ? host + ', ' : ''}${n.published ?? 'undated'}`;
     const tag = n.weakReasons?.length ? ` (${n.weakReasons.join('; ')})` : '';
-    lines.push(`- [${id}] ${title} — ${where} — ${n.url}${tag}`);
+    lines.push(`- [${id}] ${title} — ${where} — ${own ? docLabel(n.url) : n.url}${tag}`);
   }
   const factLines: string[] = [];
   const assumptionLines: string[] = [];

@@ -80,16 +80,21 @@ export function modelStatus() {
   return { tone: 'none', name: 'Not connected', sub: 'No model loaded', action: 'connect' };
 }
 
+export const SEARCH_NAMES = { ddg: 'DuckDuckGo', searxng: 'SearXNG', brave: 'Brave Search' };
+
 /** { tone, name, sub } for the search engine. */
 export function searchStatus() {
   const sv = store.services;
   const cfg = store.config;
   if (store.offline) return { tone: 'warn', name: 'Unknown', sub: 'Cannot reach the app' };
   const provider = sv ? sv.search.provider : (cfg && cfg.search) || 'ddg';
+  const name = SEARCH_NAMES[provider] || 'DuckDuckGo';
   if (sv && sv.managed && sv.search.state === 'starting') return { tone: 'busy', name: 'SearXNG', sub: 'Starting…' };
-  if (provider === 'searxng') return { tone: 'ok', name: 'SearXNG', sub: 'Ready' };
-  if (sv && sv.managed && sv.search.state === 'unavailable') return { tone: 'warn', name: 'DuckDuckGo', sub: 'Fallback: ' + String(sv.search.detail || '').replace(/; using DuckDuckGo$/, '') };
-  return { tone: 'ok', name: 'DuckDuckGo', sub: 'Ready' };
+  if (sv && sv.managed && sv.search.state === 'unavailable') return { tone: 'warn', name, sub: 'Fallback: ' + String(sv.search.detail || '').replace(/; using DuckDuckGo$/, '') };
+  const chosen = store.search && store.search.chosen;
+  if (chosen === 'brave' && provider !== 'brave') return { tone: 'warn', name, sub: 'Fallback: Brave Search has no API key' };
+  const rest = store.search && store.search.order ? store.search.order.slice(1).map((e) => SEARCH_NAMES[e]) : [];
+  return { tone: 'ok', name, sub: rest.length ? 'Ready · then ' + rest.join(', ') : 'Ready' };
 }
 
 export async function loadCloudModels(id, force) {

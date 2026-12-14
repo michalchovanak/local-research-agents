@@ -129,3 +129,55 @@ Unmeasured for this task set. The only evidence is the earlier runs in `runs/` o
 behave alike, a full set is roughly 10 to 12 hours, and at the default limits (4 rounds, 150 minutes) it cannot exceed 15
 hours. Plan an evening and an overnight. `--rounds 2` roughly halves it. The judge adds one model call per sampled sentence
 (30 by default), a few minutes per run on a local model.
+
+## Accuracy on known questions
+
+The metrics above say whether a report is cited and covers its angles, not whether its answer is right. `npm run accuracy`
+measures that on short factual questions with one known answer, the shape of
+[SimpleQA](https://openai.com/index/introducing-simpleqa/):
+
+```
+npm run accuracy -- --questions simple_qa_test_set.csv --n 50      50 questions of SimpleQA, seed 1
+npm run accuracy -- --n 12                                          the 12 questions that ship with the project
+npm run accuracy -- --help
+```
+
+SimpleQA is not part of this project. Download `simple_qa_test_set.csv` yourself (the address is in `--help`) and pass it
+with `--questions`. A CSV with `question` and `answer` columns, JSON and JSON lines work too. `eval/accuracy-sample.json`
+holds 12 questions written for this project; they show that the command works and are too few for a number worth quoting.
+
+What happens for each question:
+
+1. The question becomes the task of a quick run: one round, a one-page summary, no waiting for the requester, at most 15
+   minutes (`--rounds`, `--minutes`). The runs go one after another, on the model and the search engine the app is set to.
+2. The report, without its Sources list, is given to a grader model together with the known answer. It replies correct,
+   incorrect or not attempted, with the same three classes as SimpleQA: an answer that names the right fact and a wrong one
+   is incorrect, and "it could not be found" is not attempted.
+3. The result file `eval/results/accuracy-<time>.json` is written after every question, so an evaluation that is
+   interrupted keeps what it has. Ctrl+C stops after the current question.
+
+The numbers: **correct** of all graded questions; **correct when it answers** (correct of correct plus incorrect), which is
+the one to read for "can I trust an answer it commits to"; their harmonic mean, the F-score SimpleQA reports; and the share
+of answers that contain the known answer word for word, which needs no model and is a floor for the grade.
+
+Read them with this in mind:
+
+- By default the grader is the model that answered. It grades against the known answer, not from its own knowledge, but a
+  small model misjudges some cases. `--grader-model` and `--grader-provider` set a stronger one.
+- The result depends on the search engine as much as on the model. A blocked search gives "not attempted", not "incorrect".
+  The result file records the engines in use.
+- SimpleQA was built from questions that models got wrong without a search. A research team with a search engine should do
+  much better than a bare model; compare a result only with other results that had search.
+- A question takes minutes on a local model, so a full pass over SimpleQA's 4,326 questions is days of model time. A seeded
+  sample of 50 to 200 gives a number with a wide margin: at 100 questions and 80 % correct, about plus or minus 8 points.
+
+### Results
+
+No result worth quoting has been published yet. The one real pass so far was a check that the command works end to end:
+
+| Model | Question set | Graded | Correct | Correct when it answers | Not attempted | Search | Rounds | Date |
+|---|---|---|---|---|---|---|---|---|
+| unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M (Splash) | smoke-12, 3 questions | 3 | 3 | 3 of 3 | 0 | searxng > ddg | 1 | 2026-12-11 |
+
+Three easy questions say nothing about accuracy. What the pass does show: a question takes 8 to 10 minutes on this model
+(median 565 s), so 100 questions are about 16 hours. SimpleQA itself has not been run.

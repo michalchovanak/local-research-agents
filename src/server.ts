@@ -5,10 +5,16 @@ import { parallelism } from './engine/parallel.ts';
 import { readFile, stat } from 'node:fs/promises';
 import { extname, join, resolve, sep } from 'node:path';
 import { probeModels, llmUrl } from './engine/llm.ts';
-import { LmsError, getModelState, loadModel, noModelMessage, unloadModels } from './engine/lms.ts';
+import { LmsError, getModelState, loadModel, noModelMessage, unloadModels, unloadOurModels } from './engine/lms.ts';
 import { localServer, localServerManaged, noControlMessage } from './engine/local-server.ts';
-import { startRun } from './engine/run.ts';
+import { resumeRun, startRun } from './engine/run.ts';
 import { parseFocus } from './engine/lenses.ts';
+import { RunAbort } from './engine/abort.ts';
+import { parseFormat } from './engine/format.ts';
+import { DocsError, checkDocsDir } from './engine/docs.ts';
+import { MAX_QUEUE, QUEUE_ID_RE, QueueError, enqueue, headOfQueue, holdHead, listQueue, removeQueued } from './engine/queue.ts';
+import type { RunParams } from './engine/queue.ts';
+import type { Run } from './engine/types.ts';
 import { KeyChangeError, PROVIDER_IDS, ProviderError, acknowledge, getActive, isCloud, isProviderId, listModels, providerStatus, readSettings, removeKey, saveKey, scrub, setActive } from './engine/providers.ts';
 import type { ProviderId } from './engine/providers.ts';
 import { HumanError, applyHumanBody, commentOnFinished } from './engine/humanflow.ts';
@@ -21,7 +27,9 @@ import { detectHardware, hardwareLine } from './engine/hardware.ts';
 import { CATALOG } from './engine/model-catalog.ts';
 import { installedFit, recommend } from './engine/recommend.ts';
 import { DownloadError, cancelDownload, downloadActive, downloadStatus, resetDownload, startDownload } from './engine/download.ts';
-import { isManaged, searchProvider, servicesSnapshot, startServices, stopServices } from './engine/services.ts';
+import { chosenEngine, isManaged, servicesSnapshot, startServices, stopServices } from './engine/services.ts';
+import { BraveKeyError, braveStatus, removeBraveKey, saveBraveKey } from './engine/brave.ts';
+import { fallbackEnabled, searchOrder } from './engine/tools.ts';
 import {
   activeRun,
   deleteRun,
@@ -34,6 +42,8 @@ import {
   readNote,
   readReport,
   recoverRuns,
+  onRunFinished,
+  reopenRun,
   subscribe,
   webRoot,
   NOTE_ID_RE,
@@ -239,6 +249,36 @@ async function handleProviders(req: http.IncomingMessage, res: http.ServerRespon
   }
 }
 
+/** /api/search: which engines a search goes through, and the Brave Search key (write-only, like the cloud keys). */
+async function handleSearch(req: http.IncomingMessage, res: http.ServerResponse, parts: string[], method: string): Promise<void> {
+  if (!sameOrigin(req) || !localHost(req)) return fail(res, 403, 'cross-origin request refused');
+  const state = async () => ({ chosen: chosenEngine(), order: await searchOrder(), fallback: fallbackEnabled(), brave: await braveStatus() });
+  try {
+    if (parts.length === 0) {
+      if (method !== 'GET') return fail(res, 405, 'method not allowed');
+      return sendJson(res, 200, await state());
+    }
+    if (parts.length === 2 && parts[0] === 'brave' && parts[1] === 'key') {
+      if (method === 'PUT') {
+        const body = await jsonBody(req, res, 4_000);
+        if (!body) return;
+        await saveBraveKey(body.key);
+        return sendJson(res, 200, await state());
+      }
+      if (method === 'DELETE') {
+        await removeBraveKey();
+        return sendJson(res, 200, await state());
+      }
+      return fail(res, 405, 'method not allowed');
+    }
+    return fail(res, 404, 'not found');
+  } catch (e) {
+    if (e instanceof BraveKeyError) return fail(res, e.status, e.message);
+    console.error('search request failed:', e instanceof Error ? e.message : e);
+    return fail(res, 500, 'internal error');
+  }
+}
+
 /** The settings file is read at start-up and at the start of each run when the app manages the server or LRA_CONFIG names it. */
 const settingsFileRead = (): boolean => isManaged() || !!process.env.LRA_CONFIG;
 const syncSettings = (): void => { if (settingsFileRead()) syncEnv(defaultCtx()); };
@@ -277,6 +317,141 @@ async function jsonBody(req: http.IncomingMessage, res: http.ServerResponse, lim
   }
 }
 
+/** Validates the body of POST /api/runs into what a run is started with. */
+function parseRunBody(body: Record<string, unknown>): { ok: true; params: RunParams } | { ok: false; error: string } {
+  const bad = (error: string) => ({ ok: false as const, error });
+  const task = typeof body.task === 'string' ? body.task.trim() : '';
+  if (!task) return bad('task must be a non-empty string');
+  let depth: DepthPreset | null = null;
+  if (body.depth !== undefined && body.depth !== null) {
+    if (typeof body.depth !== 'string' || !Object.hasOwn(DEPTH_PRESETS, body.depth)) return bad('depth must be "quick", "standard" or "overnight"');
+    depth = body.depth as DepthPreset;
+  }
+  const preset = depth ? DEPTH_PRESETS[depth] : { maxRounds: 6, maxMinutes: 480 };
+  let context: string | null = null;
+  if (body.context !== undefined && body.context !== null) {
+    if (typeof body.context !== 'string') return bad('context must be a string');
+    if (body.context.length > MAX_CONTEXT_CHARS) return bad(`context must be at most ${MAX_CONTEXT_CHARS} characters`);
+    context = body.context.trim() || null;
+  }
+  const parsedFocus = parseFocus(body.focus);
+  if (!parsedFocus.ok) return bad(parsedFocus.error);
+  const parsedFormat = parseFormat(body.format);
+  if (!parsedFormat.ok) return bad(parsedFormat.error);
+  let intakeWaitSec = intakeWaitDefault(depth);
+  if (body.intakeWaitSec !== undefined && body.intakeWaitSec !== null) {
+    const w = typeof body.intakeWaitSec === 'number' ? body.intakeWaitSec : typeof body.intakeWaitSec === 'string' && body.intakeWaitSec.trim() ? Number(body.intakeWaitSec) : NaN;
+    if (!Number.isFinite(w) || w < 0 || w > MAX_INTAKE_WAIT_SEC) return bad(`intakeWaitSec must be a number from 0 to ${MAX_INTAKE_WAIT_SEC}`);
+    intakeWaitSec = w;
+  }
+  let docsDir: string | null = null;
+  if (body.docsDir !== undefined && body.docsDir !== null && body.docsDir !== '') {
+    try {
+      docsDir = checkDocsDir(body.docsDir);
+    } catch (e) {
+      return bad(e instanceof DocsError ? e.message : 'docsDir cannot be read');
+    }
+  }
+  return {
+    ok: true,
+    params: {
+      docsDir,
+      task: task.slice(0, 4000),
+      maxRounds: Math.round(clampNum(body.maxRounds, preset.maxRounds, 1, 50)),
+      maxMinutes: clampNum(body.maxMinutes, preset.maxMinutes, 0.01, 10080),
+      mock: body.mock === true,
+      depth,
+      context,
+      intakeWaitSec,
+      focus: parsedFocus.focus,
+      format: parsedFormat.format,
+    },
+  };
+}
+
+/** Starts a run now, on the model or provider that is active: the checks of POST /api/runs, shared with the queue. */
+async function launchRun(params: RunParams, cloudAck: boolean): Promise<{ run: Run } | { status: number; error: Record<string, unknown> }> {
+  const mock = params.mock || process.env.LRA_MOCK === '1';
+  let model = '';
+  let provider: ProviderId = 'local';
+  if (!mock) {
+    const act = getActive();
+    if (act.provider !== 'local') {
+      const c = await cloudStart(act.provider, act.model, cloudAck);
+      if (c.error) return { status: c.status, error: c.error };
+      provider = act.provider;
+      model = act.model as string;
+    } else {
+      const ms = await getModelState();
+      const why = noModelMessage(ms);
+      if (why) return { status: 409, error: { error: why } };
+      model = ms.selected as string;
+    }
+    if (activeRun()) return { status: 409, error: { error: 'a run is already active' } };
+  }
+  syncSettings();
+  return { run: startRun({ model, provider, ...params }).run };
+}
+
+// ---- the queue: the next run starts when one finishes ----
+
+let pumpTimer: NodeJS.Timeout | null = null;
+const QUEUE_RETRY_MS = 60_000;
+
+function schedulePump(ms: number): void {
+  if (pumpTimer) clearTimeout(pumpTimer);
+  pumpTimer = setTimeout(() => {
+    pumpTimer = null;
+    void pumpQueue();
+  }, ms);
+  pumpTimer.unref?.();
+}
+
+/**
+ * Starts the first run of the queue if nothing is working. A run from the queue does not wait for answers at its start
+ * (nobody may be there); it records its assumptions, as a run does when nobody answers. When it cannot start (no model
+ * loaded, ...) the reason is kept on the item and it is tried again every minute.
+ */
+export async function pumpQueue(): Promise<void> {
+  if (shuttingDown || activeRun()) return;
+  const head = headOfQueue();
+  if (!head) return;
+  try {
+    const out = await launchRun({ ...head.params, intakeWaitSec: 0 }, head.cloudAck === true);
+    if ('error' in out) {
+      if (!activeRun()) holdHead(head.id, String(out.error.error ?? 'could not start'));
+      schedulePump(QUEUE_RETRY_MS);
+      return;
+    }
+    removeQueued(head.id);
+    console.log(`queue: started ${out.run.id}`);
+  } catch (e) {
+    holdHead(head.id, e instanceof Error ? e.message : String(e));
+    schedulePump(QUEUE_RETRY_MS);
+  }
+}
+
+onRunFinished(() => {
+  if (!shuttingDown && headOfQueue()) schedulePump(1500);
+});
+
+async function handleQueue(req: http.IncomingMessage, res: http.ServerResponse, parts: string[], method: string): Promise<void> {
+  if (parts.length === 0 && method === 'GET') return sendJson(res, 200, { items: listQueue(), active: !!activeRun(), max: MAX_QUEUE });
+  if (!sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
+  if (parts.length === 1 && parts[0] === 'start' && method === 'POST') {
+    if (activeRun()) return fail(res, 409, 'a run is already active');
+    if (!headOfQueue()) return fail(res, 409, 'the queue is empty');
+    await pumpQueue();
+    const head = headOfQueue();
+    return sendJson(res, 200, { items: listQueue(), active: !!activeRun(), max: MAX_QUEUE, ...(head?.hold && !activeRun() ? { hold: head.hold } : {}) });
+  }
+  if (parts.length === 1 && method === 'DELETE') {
+    if (!QUEUE_ID_RE.test(parts[0]) || !removeQueued(parts[0])) return fail(res, 404, 'not in the queue');
+    return sendJson(res, 200, { items: listQueue(), active: !!activeRun(), max: MAX_QUEUE });
+  }
+  return fail(res, parts.length <= 1 ? 405 : 404, parts.length <= 1 ? 'method not allowed' : 'not found');
+}
+
 async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, url: URL): Promise<void> {
   const parts = url.pathname.split('/').filter(Boolean).slice(1); // drop "api"
   const method = req.method ?? 'GET';
@@ -286,15 +461,15 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
     const act = getActive();
     if (act.provider !== 'local') {
       // a cloud provider is active: nothing is asked of LM Studio
-      return sendJson(res, 200, { llmUrl: llmUrl(), localServer: localServer(), model: act.model, provider: act.provider, search: searchProvider(), mockForced: process.env.LRA_MOCK === '1', llmReachable: null, parallel: parallelism() });
+      return sendJson(res, 200, { llmUrl: llmUrl(), localServer: localServer(), model: act.model, provider: act.provider, search: (await searchOrder())[0], mockForced: process.env.LRA_MOCK === '1', llmReachable: null, parallel: parallelism() });
     }
-    const [probe, ms] = await Promise.all([probeModels(2000), getModelState()]);
+    const [probe, ms, order] = await Promise.all([probeModels(2000), getModelState(), searchOrder()]);
     return sendJson(res, 200, {
       llmUrl: llmUrl(),
       localServer: localServer(),
       model: ms.selected,
       provider: 'local',
-      search: searchProvider(),
+      search: order[0],
       mockForced: process.env.LRA_MOCK === '1',
       llmReachable: probe.reachable,
       parallel: parallelism(),
@@ -303,8 +478,13 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
 
   if (parts.length === 1 && parts[0] === 'services') {
     if (method !== 'GET') return fail(res, 405, 'method not allowed');
-    return sendJson(res, 200, { ...servicesSnapshot(), shuttingDown, runActive: !!activeRun() });
+    const snap = servicesSnapshot();
+    snap.search.provider = (await searchOrder())[0]; // what a search is sent to first, a Brave key included
+    return sendJson(res, 200, { ...snap, shuttingDown, runActive: !!activeRun() });
   }
+
+  if (parts[0] === 'search') return handleSearch(req, res, parts.slice(1), method);
+  if (parts[0] === 'queue') return handleQueue(req, res, parts.slice(1), method);
 
   if (parts.length === 1 && parts[0] === 'shutdown') {
     if (method !== 'POST') return fail(res, 405, 'method not allowed');
@@ -396,61 +576,27 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       } catch {
         return fail(res, 400, 'request body must be a JSON object');
       }
-      const task = typeof body.task === 'string' ? body.task.trim() : '';
-      if (!task) return fail(res, 400, 'task must be a non-empty string');
-      let depth: DepthPreset | null = null;
-      if (body.depth !== undefined && body.depth !== null) {
-        if (typeof body.depth !== 'string' || !Object.hasOwn(DEPTH_PRESETS, body.depth)) return fail(res, 400, 'depth must be "quick", "standard" or "overnight"');
-        depth = body.depth as DepthPreset;
-      }
-      const preset = depth ? DEPTH_PRESETS[depth] : { maxRounds: 6, maxMinutes: 480 };
-      let context: string | null = null;
-      if (body.context !== undefined && body.context !== null) {
-        if (typeof body.context !== 'string') return fail(res, 400, 'context must be a string');
-        if (body.context.length > MAX_CONTEXT_CHARS) return fail(res, 400, `context must be at most ${MAX_CONTEXT_CHARS} characters`);
-        context = body.context.trim() || null;
-      }
-      const parsedFocus = parseFocus(body.focus);
-      if (!parsedFocus.ok) return fail(res, 400, parsedFocus.error);
-      let intakeWaitSec = intakeWaitDefault(depth);
-      if (body.intakeWaitSec !== undefined && body.intakeWaitSec !== null) {
-        const w = typeof body.intakeWaitSec === 'number' ? body.intakeWaitSec : typeof body.intakeWaitSec === 'string' && body.intakeWaitSec.trim() ? Number(body.intakeWaitSec) : NaN;
-        if (!Number.isFinite(w) || w < 0 || w > MAX_INTAKE_WAIT_SEC) return fail(res, 400, `intakeWaitSec must be a number from 0 to ${MAX_INTAKE_WAIT_SEC}`);
-        intakeWaitSec = w;
+      const parsed = parseRunBody(body);
+      if (!parsed.ok) return fail(res, 400, parsed.error);
+      const ack = body.cloudAck === true;
+      // a run that reads a folder of this computer is started only from this app's own page
+      if (parsed.params.docsDir && !sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
+      if (body.queue === true && (activeRun() || listQueue().length)) {
+        // a run is working (or others wait already): this one waits its turn
+        if (!sameOrigin(req)) return fail(res, 403, 'cross-origin request refused');
+        try {
+          const q = enqueue(parsed.params, ack);
+          if (!activeRun()) schedulePump(50);
+          return sendJson(res, 202, { queued: q.item, position: q.position });
+        } catch (e) {
+          if (e instanceof QueueError) return fail(res, e.status, e.message);
+          throw e;
+        }
       }
       if (activeRun()) return fail(res, 409, 'a run is already active');
-      const mock = body.mock === true || process.env.LRA_MOCK === '1';
-      let model = '';
-      let provider: ProviderId = 'local';
-      if (!mock) {
-        const act = getActive();
-        if (act.provider !== 'local') {
-          const c = await cloudStart(act.provider, act.model, body.cloudAck === true);
-          if (c.error) return sendJson(res, c.status, c.error);
-          provider = act.provider;
-          model = act.model as string;
-        } else {
-          const ms = await getModelState();
-          const why = noModelMessage(ms);
-          if (why) return fail(res, 409, why);
-          model = ms.selected as string;
-        }
-        if (activeRun()) return fail(res, 409, 'a run is already active');
-      }
-      syncSettings();
-      const h = startRun({
-        model,
-        provider,
-        task: task.slice(0, 4000),
-        maxRounds: Math.round(clampNum(body.maxRounds, preset.maxRounds, 1, 50)),
-        maxMinutes: clampNum(body.maxMinutes, preset.maxMinutes, 0.01, 10080),
-        mock: body.mock === true,
-        depth,
-        context,
-        intakeWaitSec,
-        focus: parsedFocus.focus,
-      });
-      return sendJson(res, 201, h.run);
+      const out = await launchRun(parsed.params, ack);
+      if ('error' in out) return sendJson(res, out.status, out.error);
+      return sendJson(res, 201, out.run);
     }
     return fail(res, 405, 'method not allowed');
   }
@@ -525,8 +671,58 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
   }
   if (sub === 'stop' && parts.length === 3) {
     if (method !== 'POST') return fail(res, 405, 'method not allowed');
-    getHandle(id)?.requestStop();
+    const live = getHandle(id);
+    if (live) live.requestStop();
+    else if (run.status === 'paused') reopenRun(id)?.finish('stopped', 'Stopped while it was paused'); // what it has so far stays as its result
     return sendJson(res, 200, getRun(id));
+  }
+  if (sub === 'pause' && parts.length === 3) {
+    if (method !== 'POST') return fail(res, 405, 'method not allowed');
+    const live = getHandle(id);
+    if (!live || live.run.status !== 'running') return fail(res, 409, run.status === 'paused' ? 'the run is already paused' : 'the run is not active');
+    live.requestPause('user');
+    void freeModelWhenPaused(id);
+    return sendJson(res, 202, { ...live.run, pausing: true });
+  }
+  if (sub === 'resume' && parts.length === 3) {
+    if (method !== 'POST') return fail(res, 405, 'method not allowed');
+    if (run.status !== 'paused') return fail(res, 409, getHandle(id)?.pauseRequested ? 'the run is still finishing its current step; try again in a moment' : 'the run is not paused');
+    if (activeRun()) return fail(res, 409, 'a run is already active');
+    let b: Record<string, unknown> = {};
+    try {
+      const text = await readBody(req, 10_000);
+      const parsed = text.trim() ? JSON.parse(text) : {};
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) b = parsed as Record<string, unknown>;
+    } catch {
+      return fail(res, 400, 'request body must be a JSON object');
+    }
+    let model: string | undefined;
+    if (!run.mock) {
+      if (isCloud(run.provider)) {
+        const c = await cloudStart(run.provider as ProviderId, run.model, b.cloudAck === true);
+        if (c.error) return sendJson(res, c.status, c.error);
+      } else {
+        // the model this session unloaded when the run was paused is loaded again
+        let ms = await getModelState();
+        if (noModelMessage(ms) && localServerManaged() && freedForPause.get(id)) {
+          try {
+            ms = await loadModel(freedForPause.get(id), undefined);
+          } catch (e) {
+            if (e instanceof LmsError) return fail(res, e.status, e.message);
+            throw e;
+          }
+        }
+        const why = noModelMessage(ms);
+        if (why) return fail(res, 409, why);
+        model = ms.selected as string;
+      }
+      if (activeRun()) return fail(res, 409, 'a run is already active');
+    }
+    freedForPause.delete(id);
+    syncSettings();
+    const h = resumeRun(id, { model });
+    if (!h) return fail(res, 409, 'the run is not paused');
+    return sendJson(res, 200, h.run);
   }
   if (sub === 'human' && parts.length === 3) {
     if (method !== 'POST') return fail(res, 405, 'method not allowed');
@@ -602,6 +798,8 @@ async function handleApi(req: http.IncomingMessage, res: http.ServerResponse, ur
       depth,
       context: run.context ?? null,
       focus: run.focus ?? null,
+      format: run.format ?? null,
+      docsDir: run.docsDir ?? null,
       intakeWaitSec: clampNum(b.intakeWaitSec, 0, 0, MAX_INTAKE_WAIT_SEC),
       continuedFrom: id,
     });
@@ -660,6 +858,31 @@ export function sameOrigin(req: http.IncomingMessage): boolean {
   return o.protocol === 'http:' && o.host === host && ['127.0.0.1', 'localhost', '[::1]'].includes(o.hostname);
 }
 
+/** run id -> the model this session unloaded when that run was paused (loaded again when it is resumed) */
+const freedForPause = new Map<string, string>();
+
+/** A pause frees the model: once the run has stopped at its checkpoint, the models this session loaded are unloaded. */
+async function freeModelWhenPaused(id: string): Promise<void> {
+  const end = Date.now() + 30 * 60_000;
+  while (Date.now() < end) {
+    const r = getRun(id);
+    if (!r || r.status === 'finished') return;
+    if (r.status === 'paused') break;
+    await new Promise((res) => setTimeout(res, 250));
+  }
+  const r = getRun(id);
+  if (!r || r.status !== 'paused' || r.pauseReason !== 'user' || r.mock || isCloud(r.provider) || activeRun() || shuttingDown) return;
+  try {
+    const keys = await unloadOurModels();
+    if (keys.length) {
+      freedForPause.set(id, keys.includes(r.model) ? r.model : keys[0]);
+      console.log(`paused: unloaded ${keys.join(', ')}`);
+    }
+  } catch (e) {
+    console.error('could not free the model after the pause:', e instanceof Error ? e.message : e);
+  }
+}
+
 let shuttingDown = false;
 const defaultExit = (): void => {
   theServer?.closeAllConnections();
@@ -690,11 +913,16 @@ export function shutdown(): Promise<void> {
     try {
       const h = activeRun();
       if (h) {
-        h.requestStop();
+        // the run is paused, not stopped: its checkpoint stays in the run folder and it can be resumed at the next start
+        h.requestPause('shutdown');
         const end = Date.now() + runWaitMs;
         while (activeRun() && Date.now() < end) await new Promise((r) => setTimeout(r, 100));
         const still = activeRun();
-        if (still) still.finish('stopped', 'the app was shut down');
+        if (still) {
+          // a model call that takes longer than the wait: it is cut off, and the run goes on from its last checkpoint
+          still.pause('shutdown', 'The app was closed while this run was working');
+          still.abort.abort(new RunAbort('stopped', 'the app was shut down'));
+        }
       }
       if (downloadActive()) resetDownload();
       await stopServices();
@@ -704,6 +932,22 @@ export function shutdown(): Promise<void> {
     exitHandler();
   })();
   return shutdownPromise;
+}
+
+/**
+ * A managed server is a child of the app that started it. If that app dies without telling us (a crash, a force quit),
+ * our parent changes: clean up and exit too, so no server, model or container is left behind with nothing to stop it.
+ */
+export function watchParent(ppid: () => number = () => process.ppid, everyMs = 2000): NodeJS.Timeout {
+  const first = ppid();
+  const t = setInterval(() => {
+    if (ppid() === first) return;
+    clearInterval(t);
+    console.log('the app that started this server is gone: shutting down');
+    void shutdown();
+  }, everyMs);
+  t.unref();
+  return t;
 }
 
 export function createServer(): http.Server {
@@ -744,21 +988,24 @@ if (import.meta.main) {
     process.env.LRA_SEARXNG_URL ||= 'http://127.0.0.1:8899'; // the project's own container mapping
   }
   const n = recoverRuns();
-  if (n) console.log(`marked ${n} interrupted run(s) as finished (server restarted)`);
+  if (n) console.log(`${n} run(s) were interrupted when the server last stopped: paused where a checkpoint exists, else finished`);
   const port = Number(process.env.PORT || 4317);
   startServer(port)
     .then((s) => {
+      // In every mode, not only the managed one: a model loaded from the Settings page of `npm start` is ours to unload
+      // on Ctrl+C too. SIGHUP is the Terminal window being closed.
+      for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+        process.on(sig, () => {
+          if (shuttingDown) {
+            console.log(`${sig} again: exiting now`);
+            process.exit(1);
+          }
+          console.log(`${sig}: shutting down`);
+          void shutdown();
+        });
+      }
       if (isManaged()) {
-        for (const sig of ['SIGINT', 'SIGTERM'] as const) {
-          process.on(sig, () => {
-            if (shuttingDown) {
-              console.log(`${sig} again: exiting now`);
-              process.exit(1);
-            }
-            console.log(`${sig}: shutting down`);
-            void shutdown();
-          });
-        }
+        watchParent();
         void startServices();
       }
       const addr = s.address();

@@ -6,7 +6,9 @@ import https from 'node:https';
 import { isIP } from 'node:net';
 import type { LookupAddress } from 'node:dns';
 import { filterResults } from './searchfilter.ts';
-import { searchProvider } from './services.ts';
+import { braveKey, braveRequest } from './brave.ts';
+import { preferredEngine, searxngUsable } from './services.ts';
+import type { Provider } from './services.ts';
 
 // ---------- private address detection ----------
 
@@ -496,28 +498,25 @@ async function ddgRequest(init: () => Promise<Response>, notice?: (msg: string) 
   }
 }
 
-/** `notice` receives one-line messages (back-off) that the caller may show in the feed. */
-export async function webSearch(query: string, notice?: (msg: string) => void): Promise<SearchResult[]> {
-  if (searchOverride) return searchOverride(query);
-  const kind = searchProvider();
-  const signal = AbortSignal.timeout(40000);
-  if (kind === 'searxng') {
-    const base = process.env.LRA_SEARXNG_URL || 'http://localhost:8080';
-    const url = new URL('/search', base);
-    url.searchParams.set('q', query);
-    url.searchParams.set('format', 'json');
-    const res = await fetch(url, { signal, headers: { accept: 'application/json' } });
-    if (res.status === 429) throw new SearchRateLimited('SearXNG', 429);
-    if (!res.ok) throw new Error(`SearXNG answered HTTP ${res.status}`);
-    const j = (await res.json()) as { results?: { title?: string; url?: string; content?: string }[]; unresponsive_engines?: unknown };
-    // nothing found AND the engines behind SearXNG failed (blocked, rate-limited, timed out): that is an outage, not an empty answer
-    const down = Array.isArray(j.unresponsive_engines) ? j.unresponsive_engines.map((e) => (Array.isArray(e) ? e.map(String).join(' ') : String(e))).filter(Boolean) : [];
-    if (!(j.results ?? []).length && down.length) throw new SearchRateLimited('SearXNG', 0, `no engine answered (${down.slice(0, 4).join(', ').slice(0, 160)})`);
-    return (j.results ?? [])
-      .filter((r) => r.url && r.title)
-      .slice(0, SEARCH_FETCH)
-      .map((r) => ({ title: String(r.title), url: String(r.url), snippet: String(r.content ?? '') }));
-  }
+async function searxngSearch(query: string, signal: AbortSignal): Promise<SearchResult[]> {
+  const base = process.env.LRA_SEARXNG_URL || 'http://localhost:8080';
+  const url = new URL('/search', base);
+  url.searchParams.set('q', query);
+  url.searchParams.set('format', 'json');
+  const res = await fetch(url, { signal, headers: { accept: 'application/json' } });
+  if (res.status === 429) throw new SearchRateLimited('SearXNG', 429);
+  if (!res.ok) throw new Error(`SearXNG answered HTTP ${res.status}`);
+  const j = (await res.json()) as { results?: { title?: string; url?: string; content?: string }[]; unresponsive_engines?: unknown };
+  // nothing found AND the engines behind SearXNG failed (blocked, rate-limited, timed out): that is an outage, not an empty answer
+  const down = Array.isArray(j.unresponsive_engines) ? j.unresponsive_engines.map((e) => (Array.isArray(e) ? e.map(String).join(' ') : String(e))).filter(Boolean) : [];
+  if (!(j.results ?? []).length && down.length) throw new SearchRateLimited('SearXNG', 0, `no engine answered (${down.slice(0, 4).join(', ').slice(0, 160)})`);
+  return (j.results ?? [])
+    .filter((r) => r.url && r.title)
+    .slice(0, SEARCH_FETCH)
+    .map((r) => ({ title: String(r.title), url: String(r.url), snippet: String(r.content ?? '') }));
+}
+
+async function ddgSearch(query: string, signal: AbortSignal, notice?: (msg: string) => void): Promise<SearchResult[]> {
   const html = await ddgRequest(() => fetch('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(query), { signal, headers: DDG_HEADERS }), notice);
   let results = parseDdgHtml(html);
   if (!results.length && /anomaly|captcha|unusual traffic/i.test(html)) throw new SearchRateLimited('DuckDuckGo', 200);
@@ -535,6 +534,138 @@ export async function webSearch(query: string, notice?: (msg: string) => void): 
     }
   }
   return results.slice(0, SEARCH_FETCH);
+}
+
+// ---- Brave Search (the official API, with the person's own key) ----
+
+/** Brave allows 20 results per request. */
+const BRAVE_COUNT = 20;
+/** The free plan allows one request a second: requests are sent one after another, this far apart. */
+let braveIntervalMs = 1100;
+/** Tests only: the spacing between Brave requests. */
+export function setBraveIntervalMs(ms?: number): void {
+  braveIntervalMs = ms ?? 1100;
+}
+let braveGate: Promise<void> = Promise.resolve();
+let braveLast = 0;
+/** Wait for this request's turn: Brave requests never overlap and keep their distance, also when two scouts search at once. */
+function braveTurn(): Promise<void> {
+  const turn = braveGate.then(async () => {
+    const wait = braveLast + braveIntervalMs - Date.now();
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    braveLast = Date.now();
+  });
+  braveGate = turn.catch(() => {});
+  return turn;
+}
+
+interface BraveBody {
+  web?: { results?: { title?: unknown; url?: unknown; description?: unknown; page_age?: unknown }[] };
+}
+
+export function parseBrave(body: unknown): SearchResult[] {
+  const rows = (body as BraveBody | null)?.web?.results;
+  if (!Array.isArray(rows)) return [];
+  const clean = (v: unknown) => (typeof v === 'string' ? htmlToText(v).replace(/\s+/g, ' ') : '');
+  const out: SearchResult[] = [];
+  for (const r of rows) {
+    const url = typeof r.url === 'string' ? r.url : '';
+    const title = clean(r.title);
+    if (!/^https?:\/\//i.test(url) || !title) continue;
+    const item: SearchResult = { title, url, snippet: clean(r.description) };
+    if (typeof r.page_age === 'string' && /^\d{4}-\d{2}-\d{2}/.test(r.page_age)) item.published = r.page_age.slice(0, 10);
+    out.push(item);
+  }
+  return out.slice(0, SEARCH_FETCH);
+}
+
+async function braveSearch(query: string, signal: AbortSignal, notice?: (msg: string) => void): Promise<SearchResult[]> {
+  const k = await braveKey();
+  if (!k) throw new Error('Brave Search has no API key (add one under Settings, Search)');
+  for (let attempt = 0; ; attempt++) {
+    await braveTurn();
+    const r = await braveRequest(query.slice(0, 400), BRAVE_COUNT, k.key, signal);
+    if (r.status === 429) {
+      if (attempt === 0) {
+        notice?.(`Brave Search answered HTTP 429; waiting ${Math.round(backoffMs / 1000)}s and retrying once`);
+        await new Promise((res) => setTimeout(res, backoffMs));
+        continue;
+      }
+      throw new SearchRateLimited('Brave Search', 429);
+    }
+    if (r.status === 401 || r.status === 403) throw new Error(`Brave Search did not accept the API key (HTTP ${r.status})`);
+    if (r.status === 0) throw new Error('Brave Search could not be reached');
+    if (r.status < 200 || r.status >= 300) throw new Error(`Brave Search answered HTTP ${r.status}`);
+    return parseBrave(r.body);
+  }
+}
+
+// ---- which engine, and what comes after it ----
+
+export const ENGINE_LABEL: Record<Provider, string> = { ddg: 'DuckDuckGo', searxng: 'SearXNG', brave: 'Brave Search' };
+
+/** LRA_SEARCH_FALLBACK=0 turns the fallback off: only the first usable engine is asked. */
+export function fallbackEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+  return !/^(0|false|off|no)$/i.test((env.LRA_SEARCH_FALLBACK ?? '').trim());
+}
+
+/**
+ * The engines a search goes through, in order: the one in effect first, then the others that are set up
+ * (Brave with a key, SearXNG when it is there), DuckDuckGo last since it needs nothing. An engine that is not set up is left out.
+ */
+export async function searchOrder(): Promise<Provider[]> {
+  const out: Provider[] = [];
+  for (const e of [preferredEngine(), 'brave', 'searxng', 'ddg'] as Provider[]) {
+    if (out.includes(e)) continue;
+    const usable = e === 'ddg' ? true : e === 'brave' ? !!(await braveKey()) : searxngUsable();
+    if (usable) out.push(e);
+  }
+  return fallbackEnabled() ? out : out.slice(0, 1);
+}
+
+/** An engine that just failed is passed over for this long while another one is there, so a blocked engine does not slow every search. */
+let coolMs = 3 * 60_000;
+const coolUntil = new Map<Provider, number>();
+/** Tests only: the pause of a failed engine; also forgets which engines are paused. */
+export function setSearchCoolMs(ms?: number): void {
+  coolMs = ms ?? 3 * 60_000;
+  coolUntil.clear();
+}
+
+function searchWith(engine: Provider, query: string, signal: AbortSignal, notice?: (msg: string) => void): Promise<SearchResult[]> {
+  if (engine === 'searxng') return searxngSearch(query, signal);
+  if (engine === 'brave') return braveSearch(query, signal, notice);
+  return ddgSearch(query, signal, notice);
+}
+
+/**
+ * One web search. When the first engine fails (blocked, rate-limited, down) the next one that is set up is asked, so a
+ * run does not stop on one engine. `notice` receives one-line messages (back-off, a switch of engine) for the feed.
+ * Throws only when every engine failed: SearchRateLimited if one of them said so, else the last error.
+ */
+export async function webSearch(query: string, notice?: (msg: string) => void): Promise<SearchResult[]> {
+  if (searchOverride) return searchOverride(query);
+  const order = await searchOrder();
+  const now = Date.now();
+  let engines = order.filter((e) => (coolUntil.get(e) ?? 0) <= now);
+  if (!engines.length) engines = order;
+  let limited: SearchRateLimited | null = null;
+  let last: unknown = new Error('no search engine is set up');
+  for (let i = 0; i < engines.length; i++) {
+    const engine = engines[i];
+    try {
+      const results = await searchWith(engine, query, AbortSignal.timeout(40000), notice);
+      coolUntil.delete(engine);
+      return results;
+    } catch (e) {
+      last = e;
+      if (e instanceof SearchRateLimited) limited ??= e;
+      if (order.length > 1) coolUntil.set(engine, Date.now() + coolMs);
+      const next = engines[i + 1];
+      if (next) notice?.(`${ENGINE_LABEL[engine]} failed (${(e instanceof Error ? e.message : String(e)).slice(0, 160)}); trying ${ENGINE_LABEL[next]}`);
+    }
+  }
+  throw limited ?? last;
 }
 
 export function formatResults(rs: SearchResult[]): string {

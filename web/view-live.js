@@ -1,6 +1,6 @@
 // LIVE: the office, the stats of a run, and the feed / drawer / report panel.
 import * as attention from './attention.js';
-import { $, h, link, api, store, notify, announce, confirmDialog, headline, fmtDuration, fmtNum, isCloud, providerLabel, cloudNotice, usageText, focusSummary, hostOf, lensLabel, statusTag, reasonText, tag, verdictTag, vendorTag, refreshRuns, refreshConfig, refreshModel, stateBox } from './core.js';
+import { $, h, link, api, store, notify, announce, confirmDialog, headline, fmtDuration, fmtNum, isCloud, providerLabel, cloudNotice, usageText, focusSummary, hostOf, lensLabel, statusTag, reasonText, tag, verdictTag, vendorTag, refreshRuns, refreshConfig, refreshModel, stateBox, pauseText } from './core.js';
 import { initialState, applyEvent, nameOf, marksOf } from './state.js';
 import { bannerText, TAG_LABEL } from './human-state.js';
 import * as human from './human.js';
@@ -65,6 +65,7 @@ export function initLive({ goTo }) {
     });
   }
   $('stop').addEventListener('click', stop);
+  $('pause').addEventListener('click', pauseOrResume);
   $('attn-answer').addEventListener('click', () => { selectTab('desk', true); desk.focusFirst(); });
   $('attn-start').addEventListener('click', startNow);
   $('live-expand').addEventListener('click', () => {
@@ -146,6 +147,10 @@ function handleEvent(ev) {
     } else if (ev.type === 'human.resolved') {
       announce(`${nameOf(S, ev.data && ev.data.by)} replied to your comment. See Your desk.`);
     }
+  }
+  if (ev.type === 'run.paused' || ev.type === 'run.resumed') {
+    $('pause').dataset.mode = '';
+    if (isLive(ev)) { announce(ev.type === 'run.paused' ? 'Research paused.' : 'Research resumed.'); refreshRuns(); refreshModel(); }
   }
   if (ev.type === 'run.finished' && prev.status !== 'finished') {
     refreshRuns();
@@ -241,15 +246,26 @@ function renderHeader() {
   ul.hidden = !ut;
   const utt = ut ? 'Tokens: ' + ut : '';
   if (ul.textContent !== utt) ul.textContent = utt;
-  $('stop').disabled = S.status !== 'running';
+  const going = S.status === 'running' || S.status === 'paused';
+  $('stop').disabled = !going;
   $('stop').hidden = S.status === 'finished';
+  const pb = $('pause');
+  pb.hidden = !going;
+  const mode = S.status === 'paused' ? 'play' : 'pause';
+  if (pb.dataset.mode !== mode) {
+    pb.dataset.mode = mode;
+    pb.querySelector('use').setAttribute('href', '#i-' + mode);
+    pb.querySelector('.btn-label').textContent = mode === 'play' ? 'Resume' : 'Pause';
+    pb.classList.toggle('btn--primary', mode === 'play');
+    pb.disabled = false;
+  }
 }
 
 function renderElapsed() {
   const start = Date.parse(S.startedAt || (runMeta() && runMeta().startedAt));
   if (!Number.isFinite(start)) { setStat('st-elapsed', '–'); return; }
-  const end = S.status === 'finished' ? Date.parse(S.finishedAt) : Date.now();
-  setStat('st-elapsed', fmtDuration((Number.isFinite(end) ? end : Date.now()) - start));
+  const end = S.status === 'finished' ? Date.parse(S.finishedAt) : S.status === 'paused' ? Date.parse(S.pausedAt) : Date.now();
+  setStat('st-elapsed', fmtDuration(Math.max(0, (Number.isFinite(end) ? end : Date.now()) - start - (S.pausedMs || 0))));
 }
 
 function hasReportNow() {
@@ -260,6 +276,20 @@ function hasReportNow() {
 let endShown = '';
 function renderEnd() {
   const box = $('live-end');
+  if (S.status === 'paused') {
+    const pk = runId + '|paused|' + S.pauseReason + '|' + S.message;
+    box.hidden = false;
+    if (pk === endShown) return;
+    endShown = pk;
+    box.className = 'live-end live-end--orange';
+    const pt = h('div', 'live-end-text');
+    pt.append(h('h2', 'state-title', 'Research paused'));
+    pt.append(h('p', '', pauseText(S.pauseReason, S.message)));
+    const pa = h('div', 'actions');
+    if (hasReportNow()) pa.append(link('Read the report so far', '#/report/' + encodeURIComponent(runId), 'btn', 'doc'));
+    box.replaceChildren(pt, pa);
+    return;
+  }
   if (S.status !== 'finished') { box.hidden = true; endShown = ''; return; }
   const key = runId + '|' + S.reason + '|' + hasReportNow();
   box.hidden = false;
@@ -277,11 +307,29 @@ function renderEnd() {
   box.replaceChildren(text, acts);
 }
 
+async function pauseOrResume() {
+  if (!runId) return;
+  const b = $('pause');
+  const resume = S.status === 'paused';
+  if (!resume && S.status !== 'running') return;
+  b.disabled = true;
+  try {
+    await api(`/runs/${encodeURIComponent(runId)}/${resume ? 'resume' : 'pause'}`, { method: 'POST', body: '{}' });
+    announce(resume ? 'Resuming the research.' : 'Pausing. The team finishes the step it is in.');
+    if (resume) { refreshRuns(); refreshModel(); }
+    else b.querySelector('.btn-label').textContent = 'Pausing…';
+  } catch (e) {
+    announce((resume ? 'Could not resume: ' : 'Could not pause: ') + e.message);
+    b.disabled = false;
+  }
+  if (resume) b.disabled = false;
+}
+
 async function stop() {
-  if (!runId || S.status !== 'running') return;
+  if (!runId || (S.status !== 'running' && S.status !== 'paused')) return;
   const ok = await confirmDialog({
     title: 'Stop this research?',
-    body: 'The team finishes its current step and stops. The report so far is kept.',
+    body: S.status === 'paused' ? 'The run ends here and cannot be resumed. The report so far is kept.' : 'The team finishes its current step and stops. The report so far is kept.',
     confirm: 'Stop research',
   });
   if (!ok) { $('stop').focus(); return; }

@@ -2,7 +2,7 @@
 // It follows web/markdown.js rule for rule (the same regular expressions), and its text must equal what the reader
 // shows: paragraphs and list items, citation chips as their id ("n001", "you"), whitespace collapsed, no headings, no Sources.
 // The reader builds the same model from the page (web/annot-dom.js); a mismatch only makes a highlight "not found" in an export.
-import { INLINE, RE_FENCE, RE_HEAD, RE_HR, RE_LI, RE_QUOTE, startsBlock, canonicalId, safeUrl } from './markdown.js';
+import { INLINE, RE_FENCE, RE_HEAD, RE_HR, RE_LI, RE_QUOTE, startsBlock, tableLen, canonicalId, safeUrl } from './markdown.js';
 import { buildModel, collapseWs, sectionKind } from './annot.js';
 
 const RE_HEAD_D = new RegExp(RE_HEAD.source, 'd');
@@ -113,6 +113,9 @@ export function parseReport(md) {
         i++;
         continue;
       }
+      // a table is shown but is not part of the text model (like a code block): highlights live in paragraphs and list items
+      const tl = tableLen((k) => (ls[k] ? ls[k].text : undefined), i);
+      if (tl) { i += tl; continue; }
       let m = RE_HEAD_D.exec(line.text);
       if (m) {
         const level = m[1].length;
@@ -166,7 +169,7 @@ export function parseReport(md) {
         continue;
       }
       const buf = [];
-      while (i < ls.length && ls[i].text.trim() && (buf.length === 0 || !startsBlock(ls[i].text))) buf.push(ls[i++]);
+      while (i < ls.length && ls[i].text.trim() && (buf.length === 0 || (!startsBlock(ls[i].text) && !tableLen((k) => (ls[k] ? ls[k].text : undefined), i)))) buf.push(ls[i++]);
       let joined = '';
       const abs = [];
       buf.forEach((l, n) => {

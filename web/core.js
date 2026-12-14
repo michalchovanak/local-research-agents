@@ -97,6 +97,8 @@ export const store = {
   services: null,
   providers: null, // GET /api/providers: { active: { provider, model }, providers: [...] }
   providerModels: {}, // id -> { models: [{id}], loading, error }
+  queue: [], // GET /api/queue: runs waiting for their turn, in order
+  search: null, // GET /api/search: { chosen, order, fallback, brave: { configured, source, hint, envVar, keyUrl } }
   settings: null, // GET /api/settings: { file, agents, limits, settings: { KEY: { value, default, apply, locked, ... } }, runActive }
   // set by the live view so the sidebar can show speed and enable/disable controls
   live: { runId: null, status: 'idle', usage: null },
@@ -134,6 +136,19 @@ export async function refreshConfig() {
 
 export async function refreshProviders() {
   try { store.providers = await (await api('/providers')).json(); } catch { /* keep the last answer */ }
+  notify();
+}
+
+export async function refreshQueue() {
+  try {
+    const j = await (await api('/queue')).json();
+    const items = Array.isArray(j.items) ? j.items : [];
+    if (JSON.stringify(items) !== JSON.stringify(store.queue)) { store.queue = items; notify(); }
+  } catch { /* an older server, or offline: keep what we have */ }
+}
+
+export async function refreshSearch() {
+  try { store.search = await (await api('/search')).json(); } catch { /* keeps what it had */ }
   notify();
 }
 
@@ -236,7 +251,19 @@ export function fmtDuration(ms) {
 
 export const fmtNum = (n) => (Number.isFinite(n) ? n.toLocaleString() : '–');
 
+/** "report.pdf, part 2" for a note that comes from the requester's own documents (doc://local/...), else ''. */
+export function docLabel(url) {
+  const u = String(url ?? '');
+  if (!u.startsWith('doc://local/')) return '';
+  const [path, frag = ''] = u.slice(12).split('#');
+  let rel = path;
+  try { rel = decodeURIComponent(path); } catch { /* keep it as it is */ }
+  const m = /^part-(\d+)$/.exec(frag);
+  return m ? `${rel}, part ${m[1]}` : rel;
+}
+
 export function hostOf(url) {
+  if (String(url ?? '').startsWith('doc://local/')) return docLabel(url);
   try { return new URL(String(url)).host.replace(/^www\./, ''); } catch { return ''; }
 }
 
@@ -318,6 +345,7 @@ export function depthParts(r) {
 /** Status badge for a run or live state: blue running, green done, orange needs attention (the reason is the label), red error. */
 export function statusTag(status, reason) {
   if (status === 'running') return { label: 'Running', tone: 'blue' };
+  if (status === 'paused') return { label: 'Paused', tone: 'orange' };
   if (status !== 'finished') return null;
   switch (reason) {
     case 'done': return { label: 'Done', tone: 'green' };
@@ -326,6 +354,16 @@ export function statusTag(status, reason) {
     case 'stopped': return { label: 'Stopped', tone: 'gray' };
     case 'error': return { label: 'Error', tone: 'red' };
     default: return { label: reason || 'Finished', tone: 'orange' };
+  }
+}
+
+/** Why a run is paused, in a sentence. */
+export function pauseText(reason, message) {
+  switch (reason) {
+    case 'interrupted': return 'The app was closed or restarted while the team was working. Nothing it had saved is lost.';
+    case 'shutdown': return 'The app was closed while the team was working. Nothing it had saved is lost.';
+    case 'model': return (message || 'The model stopped answering') + '. Start the model again, then resume.';
+    default: return 'You paused the run. The team keeps its notes and goes on from the same step when you resume.';
   }
 }
 

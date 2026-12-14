@@ -33,6 +33,17 @@ export class GapTracker {
   private open: Gap[] = [];
   private given: string[] = [];
 
+  /** the tracker's state for the run's checkpoint (state.json), and back */
+  toJSON(): { open: Gap[]; given: string[] } {
+    return { open: this.open.map((g) => ({ ...g })), given: [...this.given] };
+  }
+  restore(v: unknown): void {
+    const j = v as { open?: unknown; given?: unknown } | null;
+    if (!j || typeof j !== 'object') return;
+    if (Array.isArray(j.open)) this.open = j.open.filter((g): g is Gap => !!g && typeof (g as Gap).text === 'string' && Number.isFinite((g as Gap).strikes)).map((g) => ({ text: g.text, strikes: g.strikes }));
+    if (Array.isArray(j.given)) this.given = j.given.filter((x): x is string => typeof x === 'string');
+  }
+
   /** items given up so far, in the order they were given up */
   gaveUp(): string[] {
     return [...this.given];

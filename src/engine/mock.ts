@@ -1,6 +1,7 @@
 // Deterministic fake provider: no network, no model. Emits the same events as a real run.
 // LRA_MOCK_SPEED scales the pauses (default 1 = 300-900 ms per step; tests use a tiny value).
 
+import { docLabel, isDocUrl, passageAsPage, searchDocs } from './docs.ts';
 import { LENS_HEADINGS, LENS_IDS, activeLenses, freshQuestion, lensesCited, templateQuestion, underCovered } from './lenses.ts';
 import type { Ctx, Provider, Question, Review, SourceType } from './types.ts';
 import type { RawAsked, RawTriage } from './human.ts';
@@ -45,6 +46,7 @@ const FOLLOWUP_BANK = [
 
 export function createMockProvider(): Provider {
   let tick = 0;
+  const docTaken = new Set<string>();
   const pause = (ctx: Ctx) => {
     const speed = Number(process.env.LRA_MOCK_SPEED ?? '1');
     const ms = 300 + ((tick++ * 137) % 601);
@@ -83,6 +85,20 @@ export function createMockProvider(): Provider {
     async scout(ctx, agent, questions, opts) {
       // same shape as the real harvest: 3 queries -> extra sources -> the pick -> fetch each page -> note (or a "no note" reason)
       const chase = !!opts?.followup;
+      const own: string[] = [];
+      if (!chase && ctx.docs?.passages.length) {
+        // the requester's documents first, as the real scout does: one passage per scout, each passage once
+        for (const n of ctx.notes()) if (isDocUrl(n.url)) docTaken.add(n.url);
+        const taken = docTaken;
+        const p = searchDocs(ctx.docs, [ctx.task, ...questions.map((q) => q.text)], 1, taken)[0] ?? ctx.docs.passages.find((x) => !taken.has(x.url));
+        if (p) {
+          docTaken.add(p.url); // claimed before the first await, so the other scout takes another passage
+          const page = passageAsPage(p);
+          await ctx.callTool(agent, 'fetch_page', p.url, async () => ({ ok: true, summary: `${page.title} (${page.text.length} chars)`, text: '' }));
+          const first = page.text.split(/(?<=[.!?])\s+/)[0].replace(/\s+/g, ' ').slice(0, 300);
+          own.push(ctx.saveNote(agent, { title: `Your document: ${page.title}`, url: p.url, lens: questions[0].lens, sourceType: 'primary', published: null, quote: first, body: `Question: ${questions[0].text}\n\nFrom your document ${docLabel(p.url)}: ${first}` }).noteId);
+        }
+      }
       const count = chase ? questions.length : 3;
       const saved: string[] = [];
       for (let k = 0; k < count; k++) {
@@ -136,6 +152,7 @@ export function createMockProvider(): Provider {
         }
       }
       if (chase) return `I chased ${questions.length} follow-up question(s) and saved ${saved.join(', ')}.`;
+      for (const q of questions) ctx.onQuestionDone?.(agent, q);
       // one lead follow-up on a lead found on the first page of this round (one hop only): 1 search + 1 page
       const first = ctx.notes().find((n) => n.noteId === saved[0]);
       if (first) {
@@ -220,6 +237,10 @@ export function createMockProvider(): Provider {
 
     async section(ctx, input) {
       await pause(ctx);
+      if (input.table) {
+        const rows = input.notes.slice(0, 5).map((n, i) => `| Option ${String.fromCharCode(65 + i)} | ${n.title.slice(0, 40).replace(/\|/g, '/')} [${n.noteId}] | ${i % 2 ? 'not stated' : `${(i + 1) * 10} EUR a month [${n.noteId}]`} |`);
+        return ['| Option | What the source says | Price |', '| --- | --- | --- |', ...rows].join('\n');
+      }
       // every 7th note id is left out of the first draft (so the moderator has something to find); a note the moderator added is always used
       const added = new Set((input.hints ?? []).map((x) => x.noteId));
       const left = input.notes.filter((n) => added.has(n.noteId) || Number(n.noteId.slice(1)) % 7 !== 0);

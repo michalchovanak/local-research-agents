@@ -108,8 +108,16 @@ npm run app
 
 Keep the app inside the project folder; it finds the project from its own location.
 
-- The app starts the server, LM Studio's server and the search container, and on quit shuts down
-  only what it started itself.
+- The app starts the server, LM Studio's server, the search container and, when it is not running,
+  Docker (OrbStack or Docker Desktop). On quit it shuts down what it started itself and nothing
+  else: the model it loaded is unloaded, and Docker is stopped unless you started containers of
+  your own in it in the meantime. The same happens when the app crashes or is force quit.
+  A research run that is active at that moment is paused, not lost: resume it from the library.
+- A model server you started yourself (Ollama, llama.cpp, Splash) and a model you loaded in LM
+  Studio yourself keep running.
+- With `npm start`, Ctrl+C or closing the Terminal window unloads the model you loaded from the
+  Settings page.
+- After you update the project, rebuild the app with `npm run build:app`.
 - If the server is already running (for example from `npm start`), the app attaches to it and
   leaves it running when you quit.
 - Closing the window does not quit. Use Cmd-Q or the **Quit** button in the sidebar.
@@ -126,6 +134,13 @@ There are two ways to search, and the first needs nothing:
 |---|---|---|
 | **DuckDuckGo** (the default) | none | To try the tool, and for occasional research. It limits how fast you can search. |
 | **SearXNG** | Docker or OrbStack, and one command | For regular or long research. It asks several search engines at once from a container on your own computer, so one blocked engine does not stop the run. |
+| **Brave Search** | your own API key | An official search API: it does not block you, it bills or limits you by your plan. Paste the key under Settings, Search. It is kept where the cloud model keys are kept (the macOS Keychain or a private file outside the project); `BRAVE_API_KEY` in the environment works too. Your search words go to Brave. |
+
+**When an engine fails.** A search that the chosen engine cannot answer (blocked, rate-limited,
+down) goes to the next engine you have set up: Brave Search if it has a key, SearXNG if it is
+there, and DuckDuckGo last. The feed says when that happens, and the engine that failed is passed
+over for three minutes. This works the same in the app and with `npm start`. Turn it off under
+Settings, Search (`LRA_SEARCH_FALLBACK=0`) to ask only the chosen engine.
 
 To set up SearXNG, with Docker or OrbStack running:
 
@@ -198,7 +213,8 @@ other `LRA_` tuning variables. The most useful ones:
 | `LRA_MODEL` | none | model to load at startup | no (the Model section loads one now) |
 | `LRA_TEMPERATURE` | none | one temperature for every model call, 0 to 2; unset = the team's own (0.2 to 0.4 by the kind of work) | Model (next run) |
 | `LRA_MAX_REPLY` | none | the most tokens the model may write in one reply, 256 to 200000; unset = no limit of your own | Model (next run) |
-| `LRA_SEARCH` | `ddg` | `ddg` or `searxng` | Search (after a restart) |
+| `LRA_SEARCH` | `ddg` | `ddg`, `searxng` or `brave` | Search (after a restart) |
+| `LRA_SEARCH_FALLBACK` | `1` | `0` asks only the chosen engine | Search |
 | `LRA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra search sources, `none` = off | Search |
 | `LRA_PARALLEL` | `2` | requests sent to the model at once, 1 to 4 | Research steps (on or off) |
 | `LRA_FOLLOWUPS` | `2` | follow-up questions per scout and round, 0 to 2 (0 = off) | Research steps |

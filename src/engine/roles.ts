@@ -191,6 +191,7 @@ export function editorOutlineSystem(now: Date = new Date()): string {
     `Give a specific title and 5 to 8 sections, each {"heading", "noteIds"} with ids taken from the list; a note goes in one section. ` +
     `Follow the lens order where it makes sense (what leaders do, what research says, what is new, what is forecast, what it costs and returns, what can go wrong). ` +
     `The last section is always "${NOT_FOUND_HEADING}" (it may have no notes). ` +
+    `Never plan a section of general background the requester already knows ("Introduction", "Background", "Overview"), and never a closing section such as "Conclusion", "Outlook" or "Future research": the report opens with the recommendation and ends with "${NOT_FOUND_HEADING}". ` +
     `When the user message states the requester's research focus, give the lenses to go deeper on the most sections and notes and put them first; fold the lenses to keep brief into one short section. ` +
     `Reply with JSON only: {"title": "...", "sections": [{"heading": "...", "noteIds": ["n001"]}]}`
   );
@@ -241,6 +242,7 @@ export function readerSystem(now: Date = new Date()): string {
 export function judgeSystem(now: Date = new Date(), withRequester = false, opts: { focus?: Focus | null; gaveUp?: boolean } = {}): string {
   return (
     `${common(now)}\n\nRole: judge. Score how well the report answers the task from 0 (useless) to 10 (complete, well supported, ready to use). ` +
+    `A line in square brackets saying a section is shortened here for length is the engine's, not the report's: the full report has that text, so never call the report cut off or incomplete because of it. ` +
     `Check: the recommendation comes first, as steps in priority order; the text is plain for a newcomer; specific tools, prices and numbers are named; ` +
     `every claim cites note ids like [n003], one id per bracket; gaps are stated as "not known from the sources". ` +
     `Score down vague or padded writing, filler, hype, rhetorical questions, and any claim that has no citation or that the notes do not support. ` +

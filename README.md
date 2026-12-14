@@ -23,8 +23,11 @@ your constraints or what you have already tried, so it confidently answers a que
 quite ask. This one involves you more instead:
 
 - **Before the run** you add your context. The team treats it as fact and marks it in the report.
+  You can also point it at a folder of your own PDFs and notes; it quotes them like any source.
 - **At the start** the editor asks a few questions whose answers would change the result.
 - **During the run** you can mark any note as wrong, important or worth following up.
+- **Any time** you can pause a run and resume it later from the same step. A run cut off by a crash
+  or by closing the app is paused, not lost.
 - **Afterwards** every sentence points to a note and every note to its source, so you can check
   the team instead of trusting it.
 - **On the finished report** you keep working: highlight passages and write your own comments on
@@ -68,7 +71,8 @@ questions and do something else.
 
 Search works out of the box through DuckDuckGo. For regular or long research, a local SearXNG
 container is steadier; with Docker or OrbStack running it is one command, `npm run searxng`
-([details](docs/SETUP.md#search-with-searxng-optional)). Cloud models with your own key are in
+([details](docs/SETUP.md#search-with-searxng-optional)). Brave Search works with your own API
+key, and when one engine is blocked the search goes to the next one you have set up. Cloud models with your own key are in
 [docs/SETUP.md](docs/SETUP.md).
 
 ### Other model servers

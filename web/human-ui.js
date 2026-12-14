@@ -225,7 +225,7 @@ export function reportOpts(runId, o) {
         note.textContent = finished() ? 'The research has finished. Your comment is kept and used if you continue the research with it.' : 'The editor reads your comment at the next checkpoint and tells you what it did.';
         setCount(inputsOn(desk(), target).length);
       }
-      const off = human.onHuman(() => { if (!wrap.isConnected) { if (wrap._seen) off(); return; } wrap._seen = true; render(); });
+      human.onHumanFor(wrap, render);
       render();
       wrap.append(list, box.el, note);
       wrap.focusBox = () => box.focus();
@@ -276,7 +276,7 @@ export function continueBar(runId, o) {
   });
   bar.append(h('span', 'cbar-ic'), text, go, note);
   bar.firstChild.append(icon('doc'));
-  const off = human.onHuman(() => { if (!bar.isConnected && bar._seen) { off(); return; } if (bar.isConnected) bar._seen = true; sync(); });
+  human.onHumanFor(bar, sync);
   sync();
   return bar;
 }

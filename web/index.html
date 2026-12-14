@@ -28,6 +28,8 @@
       <symbol id="i-external" viewBox="0 0 24 24"><path d="M13.5 5H19v5.5"/><path d="M19 5l-8 8"/><path d="M17 14v3.5a2 2 0 0 1-2 2H6.5a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2H10"/></symbol>
       <symbol id="i-doc" viewBox="0 0 24 24"><path d="M7.5 3.5h6L19 9v10a1.5 1.5 0 0 1-1.5 1.5h-10A1.5 1.5 0 0 1 6 19V5a1.5 1.5 0 0 1 1.5-1.5z"/><path d="M13.5 3.5V9H19"/></symbol>
       <symbol id="i-stop" viewBox="0 0 24 24"><rect x="7" y="7" width="10" height="10" rx="2.5"/></symbol>
+      <symbol id="i-pause" viewBox="0 0 24 24"><rect x="7" y="6.5" width="3.5" height="11" rx="1.2"/><rect x="13.5" y="6.5" width="3.5" height="11" rx="1.2"/></symbol>
+      <symbol id="i-play" viewBox="0 0 24 24"><path d="M9 6.8v10.4a.8.8 0 0 0 1.2.7l8.3-5.2a.8.8 0 0 0 0-1.4l-8.3-5.2a.8.8 0 0 0-1.2.7z"/></symbol>
       <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="m9.5 6 6 6-6 6"/></symbol>
       <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="m6 9.5 6 6 6-6"/></symbol>
       <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="m14.5 6-6 6 6 6"/></symbol>
@@ -91,6 +93,7 @@
               <h1 id="live-title" class="live-title clamp-2" tabindex="-1"></h1>
               <button id="live-expand" type="button" class="textbtn" hidden aria-expanded="false">Show full task</button>
             </div>
+            <button id="pause" type="button" class="btn" hidden><svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg><span class="btn-label">Pause</span></button>
             <button id="stop" type="button" class="btn" disabled><svg class="ic" aria-hidden="true"><use href="#i-stop"/></svg><span class="btn-label">Stop</span></button>
           </div>
           <p id="live-cloud" class="cloud-note" hidden></p>

@@ -154,7 +154,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, WKNa
     for (sig, keep) in [(SIGTERM, 0), (SIGINT, 1)] {
       signal(sig, SIG_IGN)
       let s = DispatchSource.makeSignalSource(signal: sig, queue: .main)
-      s.setEventHandler { appLog("signal \(sig) received, quitting"); NSApp.terminate(nil) }
+      s.setEventHandler {
+        appLog("signal \(sig) received, quitting")
+        // Not from inside this block: the quit waits for the server in a nested run loop, and the main dispatch queue
+        // (where the server's exit is reported) does not run while one of its own blocks is still running.
+        CFRunLoopPerformBlock(CFRunLoopGetMain(), CFRunLoopMode.commonModes.rawValue) { NSApp.terminate(nil) }
+        CFRunLoopWakeUp(CFRunLoopGetMain())
+      }
       s.resume()
       if keep == 0 { sigSource = s } else { sigIntSource = s }
     }
