@@ -1,4 +1,6 @@
 // Shared types and constants. See docs/PROTOCOL.md.
+import type { FirstLook, TaskKind } from './firstlook.ts';
+import type { Lang } from './i18n.ts';
 
 import type { HumanView, RawAsked, RawTriage } from './human.ts';
 import type { Focus } from './lenses.ts';
@@ -70,6 +72,10 @@ export interface WoaEvent {
 export interface Run {
   id: string;
   task: string;
+  /** what the editor took the task for after the first look: one named thing to identify, or open research (absent = research) */
+  kind?: TaskKind;
+  /** the language of the task; the engine's own headings and sentences in report.md are written in it (absent = English) */
+  lang?: Lang;
   /** `paused`: not working, its state is in the run folder (state.json) and it can be resumed */
   status: 'running' | 'finished' | 'paused';
   reason: FinishReason | null;
@@ -207,6 +213,12 @@ export interface Review {
 export interface Ctx {
   readonly task: string;
   round: number;
+  /** the results of the first look (absent: none was made) */
+  firstLook?: FirstLook | null;
+  /** lookup or research, set by the plan (absent = research) */
+  kind?: TaskKind;
+  /** the language of the task as the editor reported it, when the plan did */
+  lang?: Lang;
   /** throws RunAbort when a stop was requested or the time budget is spent */
   checkpoint(): void;
   /** web searches of the current round (total and those the search engines blocked); absent in tests that build their own context */
@@ -351,6 +363,9 @@ export interface RecommendOpts {
 
 export interface Provider {
   /** round 1: questions tagged with lenses (the engine validates coverage afterwards) */
+  /** the task searched as written, before anything is planned (absent or null: the provider has no first look) */
+  firstLook?(ctx: Ctx): Promise<FirstLook | null>;
+  /** the first questions; a provider that tells a lookup from research sets ctx.kind */
   plan(ctx: Ctx): Promise<Question[]>;
   /** later rounds: the editor writes the next questions (the engine validates afterwards) */
   next(ctx: Ctx, input: NextInput): Promise<Question[]>;

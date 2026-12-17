@@ -119,11 +119,17 @@ export function skepticSystem(now: Date = new Date()): string {
 
 export function editorPlanSystem(now: Date = new Date()): string {
   return (
-    `${common(now)}\n\nRole: editor. Split the task into 6 to 8 specific research questions, each tagged with one lens, with at least one question per lens. ` +
-    `Do not split the task only by its own sub-topics: the lenses make sure the research looks at what leaders really do, what studies show, what is new, what is forecast, what it costs, and what can go wrong. ` +
+    `${common(now)}\n\nRole: editor. Split the task into research questions. First decide what kind of task this is, from the task and the first look (the first search results, when given):\n` +
+    `- "lookup": the task asks who or what ONE named person, company, product, place or term is, or asks for one fact. Write 1 to 3 questions, all about that subject itself: who or what it is, and the details that tell it apart from namesakes. ` +
+    `Never write a question about how one researches such subjects in general, about tools, methods, studies, forecasts or risks around the topic. When the first look already shows candidates, ask about them by name. Any lens tag will do.\n` +
+    `- "research": an open question (a comparison, a choice, a state of a field). Split it into 6 to 8 specific research questions, each tagged with one lens, with at least one question per lens. ` +
+    `Do not split the task only by its own sub-topics: the lenses make sure the research looks at what leaders really do, what studies show, what is new, what is forecast, what it costs, and what can go wrong.\n` +
+    `When in doubt between the two, a short task that names one thing is a lookup.\n` +
+    `Plan from the first look, not from memory: use the names, meanings and sources it shows, and do not assume facts about the subject that it does not show.\n` +
     `${LENS_RULES}\n${NAMED_RULES}\n${ANSWERABLE} Each question is short and concrete and written in the language of the task. ` +
     `${FOCUS_RULES} ` +
-    `Reply with JSON only: a JSON array of {"lens": "<lens id>", "question": "..."}.`
+    `"lang" is the two-letter code of the language the TASK is written in ("en", "sk", "cs", "de", ...). ` +
+    `Reply with JSON only: {"kind": "lookup" | "research", "lang": "<code>", "questions": [{"lens": "<lens id>", "question": "..."}]}.`
   );
 }
 
@@ -190,7 +196,7 @@ export function editorOutlineSystem(now: Date = new Date()): string {
     `${common(now)}\n\nRole: editor. Outline. Plan the report from the usable notes (id, lens, verdict, title). ` +
     `Give a specific title and 5 to 8 sections, each {"heading", "noteIds"} with ids taken from the list; a note goes in one section. ` +
     `Follow the lens order where it makes sense (what leaders do, what research says, what is new, what is forecast, what it costs and returns, what can go wrong). ` +
-    `The last section is always "${NOT_FOUND_HEADING}" (it may have no notes). ` +
+    `The last section is always "${NOT_FOUND_HEADING}" (it may have no notes); write that one heading exactly so, in English, the engine translates it. ` +
     `Never plan a section of general background the requester already knows ("Introduction", "Background", "Overview"), and never a closing section such as "Conclusion", "Outlook" or "Future research": the report opens with the recommendation and ends with "${NOT_FOUND_HEADING}". ` +
     `When the user message states the requester's research focus, give the lenses to go deeper on the most sections and notes and put them first; fold the lenses to keep brief into one short section. ` +
     `Reply with JSON only: {"title": "...", "sections": [{"heading": "...", "noteIds": ["n001"]}]}`
@@ -239,15 +245,17 @@ export function readerSystem(now: Date = new Date()): string {
   );
 }
 
-export function judgeSystem(now: Date = new Date(), withRequester = false, opts: { focus?: Focus | null; gaveUp?: boolean } = {}): string {
+export function judgeSystem(now: Date = new Date(), withRequester = false, opts: { focus?: Focus | null; gaveUp?: boolean; lookup?: boolean } = {}): string {
   return (
     `${common(now)}\n\nRole: judge. Score how well the report answers the task from 0 (useless) to 10 (complete, well supported, ready to use). ` +
     `A line in square brackets saying a section is shortened here for length is the engine's, not the report's: the full report has that text, so never call the report cut off or incomplete because of it. ` +
     `Check: the recommendation comes first, as steps in priority order; the text is plain for a newcomer; specific tools, prices and numbers are named; ` +
     `every claim cites note ids like [n003], one id per bracket; gaps are stated as "not known from the sources". ` +
     `Score down vague or padded writing, filler, hype, rhetorical questions, and any claim that has no citation or that the notes do not support. ` +
-    `Also score breadth: the report should draw on the research lenses (what leaders do, studies, new technology, forecasts, costs and returns, risks). ` +
-    `A report that cites fewer than 4 distinct notes must not score 8 or more, and neither must a report that draws on fewer than 4 of the 6 lenses. ` +
+    (opts.lookup
+      ? ''
+      : `Also score breadth: the report should draw on the research lenses (what leaders do, studies, new technology, forecasts, costs and returns, risks). ` +
+        `A report that cites fewer than 4 distinct notes must not score 8 or more, and neither must a report that draws on fewer than 4 of the 6 lenses. `) +
     (opts.focus ? `The user message states the requester's research focus. Never list a gap in a lens the requester wants kept brief, never lower the score because such a lens is thin or missing, and do not count it in the breadth rule (the other lenses are enough). Reward depth and the newest developments in the lenses the requester wants to go deeper on. ` : '') +
     (opts.gaveUp ? `The user message lists items the team searched for in two rounds without a usable result. The report states them as not found: never list them again and never lower the score for them. ` : '') +
     (withRequester ? `The user message may state what the requester told us about their situation: also score down a report that ignores it or is not tailored to it, and a report that presents it as evidence about the world. ` : '') +

@@ -18,7 +18,7 @@ import {
   validateAsked,
 } from './human.ts';
 import type { Effects, HumanBody, HumanInput, RawTriage, ResearchItem, Resolution, TriageAction } from './human.ts';
-import { flagNote, humanOf, pinNote, readEvents, readNote, readReport, reopenRun } from './store.ts';
+import { flagNote, humanOf, pinNote, readEvents, readNote, readReportCanonical, reopenRun } from './store.ts';
 import type { RunHandle } from './store.ts';
 import type { Ctx, Provider, Question, TriageItem, WoaEvent } from './types.ts';
 
@@ -258,7 +258,7 @@ function sectionFor(h: RunHandle, inp: HumanInput, named: unknown, headings: str
   if (inp.target.type === 'section') return find(inp.target.heading) ?? inp.target.heading;
   if (inp.target.type === 'note') {
     const id = inp.target.id;
-    const report = readReport(h.run.id);
+    const report = readReportCanonical(h.run.id);
     for (const hd of headings) {
       const lines = report.split('\n');
       const start = lines.findIndex((l) => /^##\s+/.test(l) && l.replace(/^##\s+/, '').trim() === hd);
@@ -288,7 +288,7 @@ export async function triageInputs(h: RunHandle, ctx: Ctx, p: Provider, o: { at:
     ctx.checkpoint();
     ctx.move('editor', 'board');
     ctx.status('editor', `Reading ${batch.length === 1 ? 'your comment' : batch.length + ' comments from you'}`);
-    const report = readReport(h.run.id);
+    const report = readReportCanonical(h.run.id);
     const headings = headingsOf(report);
     const items: TriageItem[] = batch.map((i) => ({ id: i.id, target: describeTarget(h, i, report), tag: i.tag, text: i.text, headings }));
     let raw: Awaited<ReturnType<Provider['triage']>> = [];

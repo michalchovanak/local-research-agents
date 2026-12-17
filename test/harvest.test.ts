@@ -26,6 +26,7 @@ import type { SearchResult } from '../src/engine/tools.ts';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-harvest-'));
 process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_FIRST_LOOK = '0'; // these tests count searches and model calls of the rounds themselves; test/firstlook.test.ts covers the first look
 process.env.LRA_PARALLEL = '1'; // these tests script one scout after the other; test/parallel.test.ts covers the concurrent lanes
 process.env.LRA_LMS_BIN = '/nonexistent/lms';
 process.env.LRA_MODEL = 'fake-model';

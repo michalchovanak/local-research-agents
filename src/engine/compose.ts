@@ -3,6 +3,7 @@
 
 import { RunAbort } from './abort.ts';
 import { LENS_HEADINGS, LENS_IDS, shortTopic } from './lenses.ts';
+import { looksNotFound } from './i18n.ts';
 import { mapPool, parallelism } from './parallel.ts';
 import { normForQuote } from './pages.ts';
 import { excessSentences, fixCitationSpacing, normalizeCitations, numbersToDigits, overlongItems, polishText, REC_MAX_SENTENCES, sanitizeCitations, stripFences } from './report.ts';
@@ -70,7 +71,7 @@ export interface ComposeEnv {
   facts?: { id: string }[];
 }
 
-const isNotFound = (h: string) => h.trim().toLowerCase() === NOT_FOUND_HEADING.toLowerCase();
+const isNotFound = (h: string) => looksNotFound(h); // also when the editor translated the heading
 const cleanHeading = (h: unknown) => String(h ?? '').replace(/^[#\s]+/, '').replace(/\s+/g, ' ').trim().slice(0, 100);
 const idNum = (id: string) => Number(id.slice(1));
 const byIdAsc = (a: string, b: string) => idNum(a) - idNum(b);

@@ -216,6 +216,7 @@ other `LRA_` tuning variables. The most useful ones:
 | `LRA_SEARCH` | `ddg` | `ddg`, `searxng` or `brave` | Search (after a restart) |
 | `LRA_SEARCH_FALLBACK` | `1` | `0` asks only the chosen engine | Search |
 | `LRA_EXTRA_SOURCES` | `arxiv,openalex,hn` | extra search sources, `none` = off | Search |
+| `LRA_FIRST_LOOK` | `1` | `0` plans from the task alone, without searching it first | — |
 | `LRA_PARALLEL` | `2` | requests sent to the model at once, 1 to 4 | Research steps (on or off) |
 | `LRA_FOLLOWUPS` | `2` | follow-up questions per scout and round, 0 to 2 (0 = off) | Research steps |
 | `LRA_MODERATOR` | `1` | `0` stops the skeptic from looking for unused notes before the report is read | Research steps |
