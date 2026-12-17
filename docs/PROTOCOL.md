@@ -203,6 +203,22 @@ Rules for every query, enforced in code: at most one quoted phrase, no search op
 is the plain one. A search that returns nothing is asked again in simpler words (without quotes and years, then only
 the words the task or the requester's facts have), at most twice per question. A lead is searched by its name alone.
 
+## The language of a report
+
+The model writes in the language of the task. The headings and sentences the engine itself puts into a report
+("Recommendation", "Sources", "What we could not find out", the default section heading of a lens, "No usable note
+covers this topic yet...", "undated" in the Sources list) follow it too (`src/engine/i18n.ts`). The plan reply carries
+`"lang"`, a two-letter code; without it, or for a code that has no table, the language is guessed from the words of the
+task. It is stored as `run.lang`. Tables exist for English, Slovak, Czech and German; any other language keeps the
+English words.
+
+Inside the engine everything stays English: `sections.json`, events, prompts and comparisons by heading. The words are
+translated when `report.md` is written (`localizeReport`) and turned back where the engine reads that file
+(`readReportCanonical`) or receives a heading from the reader (`canonicalHeading`). The closing section is recognised
+in any wording (`looksNotFound`), so an editor that translates its heading does not produce a second one. The lens
+questions the engine adds when the editor left a lens out are translated before the round starts. The feed and the
+interface of the app are English.
+
 ## Round structure
 
 Agents act one at a time, except where "Concurrency" below says otherwise (`LRA_PARALLEL=1`: strictly one at a time).

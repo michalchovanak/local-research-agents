@@ -12,6 +12,8 @@ import type { Focus } from './lenses.ts';
 import type { ReportFormat } from './format.ts';
 import { GapTracker, giveUpLine } from './gaps.ts';
 import { appendGlossary, appendSources, cleanTerms, stripGlossaryCitations, stripSources } from './report.ts';
+import { guessLang, localizeQuestion } from './i18n.ts';
+import type { Lang } from './i18n.ts';
 import { NOT_FOUND_HEADING, assemble, buildDraft, dedupDoc, isGateReason, notFoundText, reviseSections } from './compose.ts';
 import type { ComposeEnv, DedupResult } from './compose.ts';
 import { chaseFollowups } from './followups.ts';
@@ -47,6 +49,7 @@ class RunCtx implements Ctx {
   docs: DocSet | null = null;
   firstLook: FirstLook | null = null;
   kind?: TaskKind;
+  lang?: Lang;
   /** set by the round loop: a scout reports each question it has finished, for the checkpoint */
   onQuestionDone?: (agent: string, q: Question) => void;
   /** aborted when one lane of concurrent work fails, so its siblings stop at their next call (and in-flight requests end) */
@@ -219,6 +222,7 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
   // The checkpoint (state.json): written at the start of every stage and after every question a scout finishes, so a
   // paused or interrupted run goes on from the stage it was in. `saved` is what a resumed run starts from.
   const saved = resumed ? readRunState(h.run.id) : null;
+  if (!h.run.lang) h.run.lang = guessLang(ctx.task); // the plan may correct it; a run from before this field keeps what its task looks like
   let intakeAsked = saved?.intakeAsked ?? false;
   let doneQs: Record<string, string[]> = {};
   let toldSummaries: Record<string, string> = {};
@@ -230,6 +234,7 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
     ctx.gaps.restore(saved.gaps);
     ctx.firstLook = saved.firstLook ?? null;
     ctx.kind = saved.kind ?? h.run.kind;
+    ctx.lang = h.run.lang;
   }
   const STAGES: RunStage[] = ['plan', 'scout', 'review', 'write'];
   for (let n = saved ? saved.n : 1; n <= h.run.maxRounds; n++) {
@@ -268,6 +273,10 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
     if (n === 1 && !continued) {
       ctx.status('editor', 'Splitting the task into questions');
       const raw = await p.plan(ctx);
+      if (ctx.lang && ctx.lang !== h.run.lang) {
+        h.run.lang = ctx.lang;
+        h.saveRun();
+      }
       if (ctx.kind === 'lookup') {
         // one named thing to identify: a few questions about it, and no question per lens
         h.run.kind = 'lookup';
@@ -291,6 +300,7 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
       }
     }
     // the requester's own research questions ("verify", "question"): at most 3 a round, they are never cut by the cap
+    questions = questions.map((q) => ({ ...q, text: localizeQuestion(q.text, h.run.lang) })); // the lens questions the engine adds are English
     questions = injectResearch(questions, h.human.takeResearch(3));
     ctx.say('editor', `Questions for round ${round}:\n` + questions.map((q, i) => `${i + 1}. [${q.lens}] ${q.text}`).join('\n'));
     h.emit('round.started', undefined, { round, questions: questions.map((q) => q.text), lenses: questions.map((q) => q.lens) });

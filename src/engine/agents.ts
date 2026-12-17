@@ -39,6 +39,7 @@ import {
   wrapUntrusted,
 } from './roles.ts';
 import { mapPool, parallelism } from './parallel.ts';
+import { settleLang } from './i18n.ts';
 import { LENS_IDS, activeLenses, coverageOf, coverageTable, lensGate, lensesCited, normLens, templateQuestion } from './lenses.ts';
 import { titleProblem } from './titles.ts';
 import { cleanTerms, stripFences, stripGlossary } from './report.ts';
@@ -118,10 +119,11 @@ async function askJson<T>(
 }
 
 /** The plan: {"kind", "questions"} or, from a model that ignores the shape, a bare list of questions (then research). */
-function validatePlan(v: unknown): { kind: unknown; questions: Question[] } | null {
+function validatePlan(v: unknown): { kind: unknown; lang?: unknown; questions: Question[] } | null {
   const questions = validateQuestions(v);
   if (!questions) return null;
-  return { kind: v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>).kind : null, questions };
+  const o = v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : null;
+  return { kind: o?.kind ?? null, lang: o?.lang, questions };
 }
 
 function validateQuestions(v: unknown): Question[] | null {
@@ -790,13 +792,14 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${firstLookBlock(ctx.firstLook)}${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}Today is ${t.iso}. Decide the kind, then return {"kind": "lookup" | "research", "questions": [{"lens": "<${LENS_IDS.join('|')}>", "question": "..."}]}: ` +
+            `Task: ${ctx.task}\n\n${firstLookBlock(ctx.firstLook)}${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}Today is ${t.iso}. Decide the kind, then return {"kind": "lookup" | "research", "lang": "<code>", "questions": [{"lens": "<${LENS_IDS.join('|')}>", "question": "..."}]}: ` +
             `1 to ${LOOKUP_MAX_QUESTIONS} questions about the subject itself for a lookup; 6-8 questions with at least one per lens${ctx.focus ? ' (except the lenses to keep brief, which get at most one)' : ''} for research. ` +
             `Phrase every question so that a web search can answer it, and name the kind of evidence wanted.`,
         },
       ];
       const plan = await askJson(ctx, 'editor', model, messages, validatePlan, () => ({ kind: null, questions: [{ text: ctx.task, lens: '' }] }));
       ctx.kind = settleKind(plan.kind, ctx.task);
+      ctx.lang = settleLang(plan.lang, ctx.task);
       return plan.questions;
     },
 

@@ -200,9 +200,9 @@ export function sectionStart(model, sectionIndex) {
 /** Kind of a "##" section, by its heading (the same rules the reader uses to style it). */
 export function sectionKind(text) {
   const t = String(text).trim().toLowerCase();
-  if (/^sources?\b/.test(t)) return 'sources';
-  if (/terms explained|glossary/.test(t)) return 'terms';
-  if (/could not find out|could(n't| not) be found|open questions/.test(t)) return 'gaps';
+  if (/^(sources?\b|zdroje$|quellen$)/.test(t)) return 'sources';
+  if (/terms explained|glossary|vysvetlenie pojmov|vysvětlení pojmů|begriffe erklärt/.test(t)) return 'terms';
+  if (/could not find out|could(n't| not) be found|open questions|nepodarilo zistiť|nepodařilo zjistit|nicht herausfinden/.test(t)) return 'gaps';
   return '';
 }
 

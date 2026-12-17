@@ -1,6 +1,7 @@
 // Research lenses: the fixed set of angles every run must cover, and the engine-side validation around them.
 
 import type { Note, Question } from './types.ts';
+import { canonicalQuestion } from './i18n.ts';
 
 export interface LensDef {
   id: string;
@@ -391,7 +392,7 @@ export function applyAcceptanceGate(g: GateInput): GateResult {
   return { score, done: score >= DONE_SCORE, missing: [...new Set(missing)].slice(0, 12) };
 }
 
-const norm = (t: string) => t.toLowerCase().replace(/\s+/g, ' ').trim();
+const norm = (t: string) => canonicalQuestion(t).toLowerCase().replace(/\s+/g, ' ').trim();
 
 /**
  * For every lens in `uncovered`, makes sure a question exists whose wording differs from what was asked for

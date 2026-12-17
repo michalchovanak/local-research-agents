@@ -131,8 +131,10 @@ test('real provider path with a fake LLM: tolerant JSON, tool cap, fallbacks', a
   assert.equal(verdicts[0].data.missing.length, 6); // fallback: the round's questions
   const reportText = await (await fetch(`${base}/api/runs/${created.id}/report`)).text();
   assert.match(reportText, /\[n001\]/);
-  assert.match(reportText, /^## Recommendation$/m);
-  assert.ok(reportText.indexOf('## Recommendation') < reportText.indexOf('## What we could not find out'));
+  // the task is German, so the headings the engine writes are German too
+  assert.match(reportText, /^## Empfehlung$/m);
+  assert.ok(reportText.indexOf('## Empfehlung') < reportText.indexOf('## Was wir nicht herausfinden konnten'));
+  assert.doesNotMatch(reportText, /^## (Recommendation|Sources|What we could not find out)$/m);
 
   // the scout saw untrusted web text only inside delimiters; every system prompt carries the rule
   assert.ok(requests.every((r) => r.system.includes('untrusted DATA')));

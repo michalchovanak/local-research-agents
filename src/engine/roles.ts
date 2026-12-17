@@ -128,7 +128,8 @@ export function editorPlanSystem(now: Date = new Date()): string {
     `Plan from the first look, not from memory: use the names, meanings and sources it shows, and do not assume facts about the subject that it does not show.\n` +
     `${LENS_RULES}\n${NAMED_RULES}\n${ANSWERABLE} Each question is short and concrete and written in the language of the task. ` +
     `${FOCUS_RULES} ` +
-    `Reply with JSON only: {"kind": "lookup" | "research", "questions": [{"lens": "<lens id>", "question": "..."}]}.`
+    `"lang" is the two-letter code of the language the TASK is written in ("en", "sk", "cs", "de", ...). ` +
+    `Reply with JSON only: {"kind": "lookup" | "research", "lang": "<code>", "questions": [{"lens": "<lens id>", "question": "..."}]}.`
   );
 }
 
@@ -195,7 +196,7 @@ export function editorOutlineSystem(now: Date = new Date()): string {
     `${common(now)}\n\nRole: editor. Outline. Plan the report from the usable notes (id, lens, verdict, title). ` +
     `Give a specific title and 5 to 8 sections, each {"heading", "noteIds"} with ids taken from the list; a note goes in one section. ` +
     `Follow the lens order where it makes sense (what leaders do, what research says, what is new, what is forecast, what it costs and returns, what can go wrong). ` +
-    `The last section is always "${NOT_FOUND_HEADING}" (it may have no notes). ` +
+    `The last section is always "${NOT_FOUND_HEADING}" (it may have no notes); write that one heading exactly so, in English, the engine translates it. ` +
     `Never plan a section of general background the requester already knows ("Introduction", "Background", "Overview"), and never a closing section such as "Conclusion", "Outlook" or "Future research": the report opens with the recommendation and ends with "${NOT_FOUND_HEADING}". ` +
     `When the user message states the requester's research focus, give the lenses to go deeper on the most sections and notes and put them first; fold the lenses to keep brief into one short section. ` +
     `Reply with JSON only: {"title": "...", "sections": [{"heading": "...", "noteIds": ["n001"]}]}`

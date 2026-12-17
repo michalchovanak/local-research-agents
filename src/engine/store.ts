@@ -12,6 +12,7 @@ import { HumanState, WEAK_FLAGGED } from './human.ts';
 import type { Focus } from './lenses.ts';
 import type { ReportFormat } from './format.ts';
 import { annotationCount } from './annotations.ts';
+import { canonicalReport, localizeReport } from './i18n.ts';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -572,7 +573,9 @@ export function setVerdict(h: RunHandle, noteId: string, verdict: Verdict, reaso
 
 // ---- report ----
 
-export function writeReport(h: RunHandle, text: string): { version: number; chars: number } {
+export function writeReport(h: RunHandle, canonical: string): { version: number; chars: number } {
+  // the engine works with English headings; the file the requester reads has them in the language of the task
+  const text = localizeReport(canonical, h.run.lang);
   // through a temporary file, so a crash while writing never leaves half a report (the earlier version stays)
   const path = join(h.dir, 'report.md');
   writeFileSync(path + '.tmp', text);
@@ -582,6 +585,11 @@ export function writeReport(h: RunHandle, text: string): { version: number; char
   h.run.reportChars = text.length;
   h.saveRun();
   return { version: h.reportVersion, chars: text.length };
+}
+
+/** report.md with the engine's headings in their English form, for code that looks sections up by heading */
+export function readReportCanonical(runId: string): string {
+  return canonicalReport(readReport(runId));
 }
 
 export function readReport(runId: string): string {

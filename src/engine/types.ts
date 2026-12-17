@@ -1,5 +1,6 @@
 // Shared types and constants. See docs/PROTOCOL.md.
 import type { FirstLook, TaskKind } from './firstlook.ts';
+import type { Lang } from './i18n.ts';
 
 import type { HumanView, RawAsked, RawTriage } from './human.ts';
 import type { Focus } from './lenses.ts';
@@ -73,6 +74,8 @@ export interface Run {
   task: string;
   /** what the editor took the task for after the first look: one named thing to identify, or open research (absent = research) */
   kind?: TaskKind;
+  /** the language of the task; the engine's own headings and sentences in report.md are written in it (absent = English) */
+  lang?: Lang;
   /** `paused`: not working, its state is in the run folder (state.json) and it can be resumed */
   status: 'running' | 'finished' | 'paused';
   reason: FinishReason | null;
@@ -214,6 +217,8 @@ export interface Ctx {
   firstLook?: FirstLook | null;
   /** lookup or research, set by the plan (absent = research) */
   kind?: TaskKind;
+  /** the language of the task as the editor reported it, when the plan did */
+  lang?: Lang;
   /** throws RunAbort when a stop was requested or the time budget is spent */
   checkpoint(): void;
   /** web searches of the current round (total and those the search engines blocked); absent in tests that build their own context */

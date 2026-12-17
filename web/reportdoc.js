@@ -4,12 +4,12 @@ import { slug } from './core.js';
 
 function kindOf(text) {
   const t = text.trim().toLowerCase();
-  if (/^sources?\b/.test(t)) return 'sources';
-  if (/terms explained|glossary/.test(t)) return 'terms';
-  if (/could not find out|could(n't| not) be found|open questions/.test(t)) return 'gaps';
-  if (/^recommendation/.test(t)) return 'reco';
-  if (/^from you\b/.test(t)) return 'fromyou';
-  if (/^assumptions?\b/.test(t)) return 'assumptions';
+  if (/^(sources?\b|zdroje$|quellen$)/.test(t)) return 'sources';
+  if (/terms explained|glossary|vysvetlenie pojmov|vysvětlení pojmů|begriffe erklärt/.test(t)) return 'terms';
+  if (/could not find out|could(n't| not) be found|open questions|nepodarilo zistiť|nepodařilo zjistit|nicht herausfinden/.test(t)) return 'gaps';
+  if (/^(recommendation|odporúčanie$|doporučení$|empfehlung$)/.test(t)) return 'reco';
+  if (/^(from you\b|od vás$|von ihnen$)/.test(t)) return 'fromyou';
+  if (/^(assumptions?\b|predpoklady$|předpoklady$|annahmen$)/.test(t)) return 'assumptions';
   return '';
 }
 

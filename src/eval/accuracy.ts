@@ -7,7 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripGlossary, stripSources } from '../engine/report.ts';
 import { startRun } from '../engine/run.ts';
-import { listNotes, readReport } from '../engine/store.ts';
+import { listNotes, readReportCanonical } from '../engine/store.ts';
 import type { RunHandle } from '../engine/store.ts';
 import type { Ask } from './judge.ts';
 
@@ -293,7 +293,7 @@ export async function runAccuracy(o: AccuracyOptions): Promise<{ summary: Accura
       res.outcome = h.run.reason ?? h.run.status;
       res.seconds = Math.round((Date.now() - t0) / 1000);
       res.notes = listNotes(h.run.id).length;
-      res.answer = answerText(readReport(h.run.id));
+      res.answer = answerText(readReportCanonical(h.run.id));
       res.containsGold = containsGold(res.answer, q.answer);
       if (o.signal?.aborted) res.outcome = 'interrupted';
       else if (!res.answer) res.grade = 'not_attempted'; // no report at all: nothing was answered

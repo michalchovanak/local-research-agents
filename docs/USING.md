@@ -91,6 +91,8 @@ Each run is one folder in `runs/<id>/` with its events, notes and report.
    that subject, no six angles, plain searches for the name, and a short report that lists namesakes
    as separate candidates. For a person or a company you know, say where they work or in which town;
    the team puts that next to the name when it searches.
+   The report is in the language of your task, including its fixed headings such as "Recommendation"
+   and "Sources" (English, Slovak, Czech and German; other languages keep these few words in English).
 2. The scouts search, read pages and save notes. Each note needs a source and a quote. After its
    questions each scout may ask up to two follow-up questions about something one of its own notes
    revealed, and researches them in the same round.

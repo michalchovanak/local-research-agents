@@ -4,6 +4,7 @@
 // what the editor proposes. The procedures that talk to the store and the provider are in humanflow.ts.
 
 import { splitSentences } from './report.ts';
+import { canonicalHeading } from './i18n.ts';
 
 export const HUMAN_ID = 'human';
 /** the weakReasons entry of a note the requester tagged "weak-source" */
@@ -424,7 +425,7 @@ export function parseHumanBody(raw: unknown): HumanBody | string {
       if (typeof t.id !== 'string' || !/^n\d{3,}$/.test(t.id)) return 'target.id must be a note id such as "n012"';
       target = { type: 'note', id: t.id };
     } else if (t.type === 'section') {
-      const heading = typeof t.heading === 'string' ? t.heading.replace(/\s+/g, ' ').trim() : '';
+      const heading = typeof t.heading === 'string' ? canonicalHeading(t.heading.replace(/\s+/g, ' ').trim()) : ''; // the reader shows translated headings
       if (!heading || heading.length > 200) return 'target.heading must be a non-empty string of at most 200 characters';
       target = { type: 'section', heading };
     } else if (t.type === 'run') {
