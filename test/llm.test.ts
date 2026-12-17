@@ -9,6 +9,7 @@ import { join } from 'node:path';
 
 const dir = mkdtempSync(join(tmpdir(), 'woa-test-llm-'));
 process.env.LRA_RUNS_DIR = dir;
+process.env.LRA_FIRST_LOOK = '0'; // these tests count searches and model calls of the rounds themselves; test/firstlook.test.ts covers the first look
 process.env.LRA_LMS_BIN = '/nonexistent/lms';
 process.env.LRA_MODEL = 'fake-model';
 process.env.LRA_EXTRA_SOURCES = 'none';

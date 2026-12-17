@@ -8,6 +8,8 @@ import { DOC_SOURCE, docLabel, isDocUrl, passageAsPage, pickDocs } from './docs.
 import type { DocPassage } from './docs.ts';
 import { RunAbort } from './abort.ts';
 import { fetchPage, SearchRateLimited, webSearch } from './tools.ts';
+import { FIRST_LOOK_RESULTS, LOOKUP_MAX_QUESTIONS, firstLookBlock, firstLookEnabled, firstLookQueries, lookupJudgeBlock, lookupWriterBlock, mergeFirstLook, relaxQuery, settleKind, shapeQueries } from './firstlook.ts';
+import type { FirstLook } from './firstlook.ts';
 import { formatJudgeBlock, formatOutlineBlock, formatRecommendBlock, formatSectionBlock } from './format.ts';
 import type { FetchedPage, SearchResult } from './tools.ts';
 import {
@@ -113,6 +115,13 @@ async function askJson<T>(
     ];
   }
   return fallback();
+}
+
+/** The plan: {"kind", "questions"} or, from a model that ignores the shape, a bare list of questions (then research). */
+function validatePlan(v: unknown): { kind: unknown; questions: Question[] } | null {
+  const questions = validateQuestions(v);
+  if (!questions) return null;
+  return { kind: v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>).kind : null, questions };
 }
 
 function validateQuestions(v: unknown): Question[] | null {
@@ -366,6 +375,10 @@ export function createLlmProvider(model: string): Provider {
   const DOC_PASSAGES_PER_QUESTION = 2;
   const MIN_DOC_CHARS = 20;
   const DOC_PARTS_PER_FILE = 4;
+  const RELAX_PER_QUESTION = 2;
+  /** every query sent in this run (lower case), and whether a scout has taken the first look's results */
+  const sentQueries = new Set<string>();
+  let firstLookTaken = false;
   const fetchedKeys = (ctx: Ctx): Set<string> => {
     const all = new Set(fetchedUrls);
     for (const n of ctx.notes()) {
@@ -606,19 +619,40 @@ export function createLlmProvider(model: string): Provider {
       ctx,
       agent,
       model,
-      [{ role: 'system', content: scoutSystem() }, { role: 'user', content: queryPrompt({ task: ctx.task, question: q, n: cfg.queries, noteTitles: titles, leads: currentLeads(ctx, 6), requester: requesterBlock(ctx.human?.()) }) }],
+      [{ role: 'system', content: scoutSystem() }, { role: 'user', content: queryPrompt({ task: ctx.task, question: q, n: cfg.queries, noteTitles: titles, leads: currentLeads(ctx, 6), requester: requesterBlock(ctx.human?.()), kind: ctx.kind }) }],
       (v) => validateQueries(v, cfg.queries),
       () => [dropStaleYears(q.text).slice(0, 120)],
-    );
+    ).then((qs) => shapeQueries(qs, { task: ctx.task, kind: ctx.kind, max: cfg.queries }));
     const own = await readOwnDocs(ctx, st, q, queries);
     const lists: SearchResult[][] = [];
+    const empty: string[] = [];
     for (const query of queries) {
       st.query = query;
+      sentQueries.add(query.toLowerCase());
+      const before = lists.length;
       if ((await searchStep(ctx, agent, query, lists)) === 'limited') break; // do not hammer a provider that said stop
+      if (lists.length > before && lists[lists.length - 1].length === 0) empty.push(query);
     }
-    // free extra sources by lens, asked with the shortest query
+    // a search that found nothing is asked again in simpler words (at most RELAX_PER_QUESTION times), instead of moving on
+    const facts = (ctx.human?.()?.facts ?? []).map((f) => f.text.replace(/\(answer to:.*$/, ''));
+    let relaxed = 0;
+    for (const query of empty) {
+      for (const simpler of relaxQuery(query, ctx.task, facts)) {
+        if (relaxed >= RELAX_PER_QUESTION || sentQueries.has(simpler.toLowerCase())) continue;
+        sentQueries.add(simpler.toLowerCase());
+        relaxed++;
+        ctx.toolResult(agent, 'web_search', true, `nothing for "${query.slice(0, 60)}": trying it simpler`);
+        if ((await searchStep(ctx, agent, simpler, lists)) === 'limited') break;
+      }
+    }
+    // what the first look found is read by whoever researches first: those results are candidates like any others
+    if (ctx.firstLook?.results.length && !firstLookTaken) {
+      firstLookTaken = true;
+      lists.push(ctx.firstLook.results.map((r) => ({ ...r, source: 'web' })));
+    }
+    // free extra sources by lens, asked with the shortest query (not for a lookup: a name has no business in a paper index)
     const shortest = [...queries].sort((a, b) => a.length - b.length)[0];
-    for (const src of sourcesForLens(q.lens)) {
+    for (const src of ctx.kind === 'lookup' ? [] : sourcesForLens(q.lens)) {
       const label = SOURCE_LABEL[src];
       await ctx.callTool(agent, 'web_search', `${label}: ${shortest}`, async () => {
         const r = await searchExtra(src, shortest);
@@ -702,7 +736,7 @@ export function createLlmProvider(model: string): Provider {
       ctx.status(st.agent, `Following up a lead: ${lead.name}`);
       st.lead = lead;
       const q: Question = { text: `What do ${lead.name} and their own pages say or publish?${lead.why ? ` (${lead.why})` : ''}`, lens: lead.lens ?? st.questions[0]?.lens ?? LENS_IDS[0] };
-      const query = dropStaleYears(`${lead.name} ${lead.why}`.trim()).slice(0, 120);
+      const query = dropStaleYears(lead.name.trim()).slice(0, 120); // the name alone: the reason for the lead is a sentence, not search words
       st.query = query;
       const lists: SearchResult[][] = [];
       await searchStep(ctx, st.agent, query, lists);
@@ -731,6 +765,23 @@ export function createLlmProvider(model: string): Provider {
   }
 
   return {
+    async firstLook(ctx): Promise<FirstLook | null> {
+      const queries = firstLookEnabled() ? firstLookQueries(ctx.task) : [];
+      if (!queries.length) return null;
+      ctx.status('editor', 'Taking a first look at what the web has');
+      const lists: SearchResult[][] = [];
+      for (const q of queries) {
+        const before = lists.length;
+        try {
+          if ((await searchStep(ctx, 'editor', q, lists)) === 'limited') break;
+        } catch (e) {
+          if (e instanceof RunAbort) throw e; // a search that fails is not a reason to stop: the plan is then made without it
+        }
+        if (lists.length === before) lists.push([]);
+      }
+      return mergeFirstLook(queries, lists, FIRST_LOOK_RESULTS);
+    },
+
     async plan(ctx) {
       ctx.status('editor', 'Splitting the task into questions');
       const t = todayInfo();
@@ -739,11 +790,14 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}Today is ${t.iso}. Return a JSON array of 6-8 research questions, each as {"lens": "<${LENS_IDS.join('|')}>", "question": "..."}, with at least one per lens${ctx.focus ? ' (except the lenses to keep brief, which get at most one)' : ''}. ` +
+            `Task: ${ctx.task}\n\n${firstLookBlock(ctx.firstLook)}${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}Today is ${t.iso}. Decide the kind, then return {"kind": "lookup" | "research", "questions": [{"lens": "<${LENS_IDS.join('|')}>", "question": "..."}]}: ` +
+            `1 to ${LOOKUP_MAX_QUESTIONS} questions about the subject itself for a lookup; 6-8 questions with at least one per lens${ctx.focus ? ' (except the lenses to keep brief, which get at most one)' : ''} for research. ` +
             `Phrase every question so that a web search can answer it, and name the kind of evidence wanted.`,
         },
       ];
-      return askJson(ctx, 'editor', model, messages, validateQuestions, () => [{ text: ctx.task, lens: '' }]);
+      const plan = await askJson(ctx, 'editor', model, messages, validatePlan, () => ({ kind: null, questions: [{ text: ctx.task, lens: '' }] }));
+      ctx.kind = settleKind(plan.kind, ctx.task);
+      return plan.questions;
     },
 
     async next(ctx, input) {
@@ -765,7 +819,9 @@ export function createLlmProvider(model: string): Provider {
               ? `Lenses with no kept note at all. Ask each at least once, with a different angle than the earlier question shown (try named reports, named analysts, or a different source type):\n${input.uncovered.map((l) => `- ${l}; earlier question: ${input.previous.find((q) => q.lens === l)?.text ?? '(none)'}`).join('\n')}\n\n`
               : '') +
             `Notes so far:\n${noteList(titles)}\n\n` +
-            `Return a JSON array of 4-8 questions as {"lens": "<${LENS_IDS.join('|')}>", "question": "..."}.`,
+            (ctx.kind === 'lookup'
+              ? `This is a LOOKUP of one subject: ignore lens coverage. Return a JSON array of 1-${LOOKUP_MAX_QUESTIONS} questions as {"lens": "<${LENS_IDS.join('|')}>", "question": "..."}, each about the subject itself (a spelling, a known detail next to the name, a page where it would be listed, a lead from the notes). Never a question about methods, tools, studies or forecasts.`
+              : `Return a JSON array of 4-8 questions as {"lens": "<${LENS_IDS.join('|')}>", "question": "..."}.`),
         },
       ];
       return askJson(ctx, 'editor', model, messages, validateQuestions, () => []);
@@ -915,7 +971,7 @@ export function createLlmProvider(model: string): Provider {
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${formatOutlineBlock(ctx.format, ctx.task)}Usable notes:\n${wrapUntrusted(list, 12000)}\n\n` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${formatOutlineBlock(ctx.format, ctx.task)}${ctx.kind === 'lookup' ? 'This is a LOOKUP task: plan at most 3 sections besides the last one, each about the subject itself (who or what it is, the candidates if there are several). No section about methods or tools.\n\n' : ''}Usable notes:\n${wrapUntrusted(list, 12000)}\n\n` +
             (input.missing.length ? `Still missing according to the judge:\n${input.missing.slice(0, 6).map((m) => `- ${m}`).join('\n')}\n\n` : '') +
             (input.uncovered.length ? `Lenses without a usable note: ${input.uncovered.join(', ')}\n\n` : '') +
             `Reply with JSON only: {"title": "...", "sections": [{"heading": "...", "noteIds": ["n001"]}]}`,
@@ -933,7 +989,7 @@ export function createLlmProvider(model: string): Provider {
       return editorCall(
         ctx,
         editorSectionSystem(new Date(), input.heading, !!block),
-        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${sectionFocusLine(ctx.focus, input.notes.map((n) => n.lens))}${gaveUpBlock(input.gaveUp)}${instructionBlock(view?.instructionsFor(input.heading) ?? [])}${formatSectionBlock(ctx.format, !!input.table)}Today is ${todayInfo().iso}. Items dated after today are planned, not past.\n\nSection heading: ${input.heading}\n\nNotes for this section (use only these):\n${wrapUntrusted(listing, 26000)}\n\n` +
+        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${sectionFocusLine(ctx.focus, input.notes.map((n) => n.lens))}${gaveUpBlock(input.gaveUp)}${instructionBlock(view?.instructionsFor(input.heading) ?? [])}${formatSectionBlock(ctx.format, !!input.table)}${lookupWriterBlock(ctx.kind)}Today is ${todayInfo().iso}. Items dated after today are planned, not past.\n\nSection heading: ${input.heading}\n\nNotes for this section (use only these):\n${wrapUntrusted(listing, 26000)}\n\n` +
           (input.hints?.length
             ? `Notes the moderator added to this section after the first draft (each one MUST be cited with its id):\n${input.hints.map((x) => `- ${x.noteId} (${x.kind}): ${x.reason}`).join('\n')}\n` +
               `When such a note contradicts another note or the report, state the disagreement between the sources plainly, naming both and citing both; never pick a winner silently and never blend them. A new fact gets its own sentence; a consequence is stated as the note's source says it.\n\n`
@@ -954,7 +1010,7 @@ export function createLlmProvider(model: string): Provider {
       return editorCall(
         ctx,
         editorRecommendSystem(new Date(), !!block),
-        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${instructionBlock(view?.instructionsFor('Recommendation') ?? [])}${formatRecommendBlock(ctx.format)}Finished sections:\n${wrapUntrusted(body, REC_BODY_CHARS + 2000)}\n\nNotes cited in them:\n${notes.map((n) => `- ${n.noteId} (${n.verdict}${n.weakReasons?.length ? ', hedge: ' + plainHedge(n.weakReasons, n.url) : ''}): ${n.title}`).join('\n')}\n\n` +
+        `Task: ${ctx.task}\n\n${block}${focusBlock(ctx.focus)}${instructionBlock(view?.instructionsFor('Recommendation') ?? [])}${formatRecommendBlock(ctx.format)}${ctx.kind === 'lookup' ? lookupWriterBlock(ctx.kind) + 'For a lookup the numbered steps are the answer: step 1 says who or what the subject is (or that the sources do not identify it), the next ones give the facts that support it or the candidates. At most 4 steps. This replaces "4 to 6 numbered steps".\n\n' : ''}Finished sections:\n${wrapUntrusted(body, REC_BODY_CHARS + 2000)}\n\nNotes cited in them:\n${notes.map((n) => `- ${n.noteId} (${n.verdict}${n.weakReasons?.length ? ', hedge: ' + plainHedge(n.weakReasons, n.url) : ''}): ${n.title}`).join('\n')}\n\n` +
           (opts?.shorten
             ? `Your previous draft is below. Item(s) ${opts.shorten.items.join(', ')} have more than ${opts.shorten.maxSentences} sentences. Rewrite the WHOLE recommendation with at most ${opts.shorten.maxSentences} sentences per item: the action, the one or two strongest cited facts, the concrete first step. Drop the other facts. Keep the numbering.\n\nPrevious draft:\n${wrapUntrusted(opts.shorten.previous, 6000)}\n\nWrite the shortened recommendation now.`
             : `Today is ${todayInfo().iso}. Write the recommendation now: 4 to 6 numbered items, each at most 4 sentences.`),
@@ -983,10 +1039,10 @@ export function createLlmProvider(model: string): Provider {
       ctx.checkpoint();
       const asked = input.asked.length ? input.asked.map((q) => `- ${q.question} [${q.status}${q.answer ? ': ' + q.answer : ''}]`).join('\n') : '(none yet)';
       const user =
-        `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.()) || 'Nothing is known about the requester yet.\n\n'}${focusBlock(ctx.focus)}` +
+        `Task: ${ctx.task}\n\n${input.phase === 'intake' ? firstLookBlock(ctx.firstLook) : ''}${requesterBlock(ctx.human?.()) || 'Nothing is known about the requester yet.\n\n'}${focusBlock(ctx.focus)}` +
         `Questions already asked (never repeat or rephrase them, whether answered, skipped or open):\n${asked}\n\n` +
         (input.phase === 'intake'
-          ? `The research has not started. Ask only what you would need to know to choose the right recommendation for THIS requester, and only things the requester alone knows: nobody has searched yet, so no question about prices, products or other public facts.\n\n`
+          ? `The research has not started. Ask only what you would need to know to choose the right recommendation for THIS requester, and only things the requester alone knows: only a first look has been taken, so no question about prices, products or other public facts. When the first look shows several different people or things the task could mean, ask which one is meant and offer them as options; when the task names a person or a company the requester knows, ask for the one detail that tells it apart (employer, town, field).\n\n`
           : `The research is under way. ${input.missing?.length ? `The judge still misses:\n${input.missing.slice(0, 5).map((m) => `- ${m}`).join('\n')}\n` : ''}${input.score !== undefined ? `Score so far: ${input.score}/10.\n` : ''}\n`) +
         `You may ask at most ${input.room} question(s). Reply with JSON only: [{"kind": "you", "question": "...", "why": "...", "assumption": "...", "options": ["..."]}] or [].`;
       try {
@@ -1026,11 +1082,11 @@ export function createLlmProvider(model: string): Provider {
 
     async judge(ctx, report, questions): Promise<JudgeResult> {
       const messages: ChatMessage[] = [
-        { role: 'system', content: judgeSystem(new Date(), !!requesterBlock(ctx.human?.()), { focus: ctx.focus, gaveUp: !!ctx.gaveUp?.length }) },
+        { role: 'system', content: judgeSystem(new Date(), !!requesterBlock(ctx.human?.()), { focus: ctx.focus, gaveUp: !!ctx.gaveUp?.length, lookup: ctx.kind === 'lookup' }) },
         {
           role: 'user',
           content:
-            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${gaveUpBlock(ctx.gaveUp)}${formatJudgeBlock(ctx.format, ctx.task)}Report to judge:\n${wrapUntrusted(fitReport(report, JUDGE_REPORT_CHARS), JUDGE_REPORT_CHARS + 2000)}\n\n` +
+            `Task: ${ctx.task}\n\n${requesterBlock(ctx.human?.())}${focusBlock(ctx.focus)}${gaveUpBlock(ctx.gaveUp)}${formatJudgeBlock(ctx.format, ctx.task)}${lookupJudgeBlock(ctx.kind)}Report to judge:\n${wrapUntrusted(fitReport(report, JUDGE_REPORT_CHARS), JUDGE_REPORT_CHARS + 2000)}\n\n` +
             `Reply with JSON only: {"score": 0-10, "missing": ["research question", ...]}`,
         },
       ];
@@ -1040,6 +1096,7 @@ export function createLlmProvider(model: string): Provider {
       const covered = lensesCited(report, notes);
       let score = v.score;
       const missing = [...v.missing];
+      if (ctx.kind === 'lookup') return { score, missing: [...new Set(missing)].slice(0, 4), lensesCovered: covered };
       if (score >= 8 && cited.size < 4) {
         score = 7;
         missing.push(`Support the report with more independent sources (it cites only ${cited.size} distinct notes; at least 4 are needed)`);

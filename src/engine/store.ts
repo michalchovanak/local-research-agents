@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { SOURCE_TYPES } from './types.ts';
 import { RunAbort } from './abort.ts';
 import type { DepthPreset, EventType, FinishReason, Note, PauseReason, Question, Run, SourceType, Verdict, WoaEvent } from './types.ts';
+import type { FirstLook, TaskKind } from './firstlook.ts';
 import { HumanState, WEAK_FLAGGED } from './human.ts';
 import type { Focus } from './lenses.ts';
 import type { ReportFormat } from './format.ts';
@@ -371,6 +372,9 @@ export interface RunState {
   stage: RunStage;
   /** the first questions to the requester were asked (they are not asked again after a pause) */
   intakeAsked: boolean;
+  /** the first look and the kind of task the plan settled on */
+  firstLook?: FirstLook | null;
+  kind?: TaskKind;
   /** the questions of round n (stage scout and later), else those of the round before */
   questions: Question[];
   /** the judge's last list of what is missing */

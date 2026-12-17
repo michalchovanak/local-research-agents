@@ -2,6 +2,7 @@
 // LRA_MOCK_SPEED scales the pauses (default 1 = 300-900 ms per step; tests use a tiny value).
 
 import { docLabel, isDocUrl, passageAsPage, searchDocs } from './docs.ts';
+import { firstLookEnabled, firstLookQueries, mergeFirstLook, subjectOf } from './firstlook.ts';
 import { LENS_HEADINGS, LENS_IDS, activeLenses, freshQuestion, lensesCited, templateQuestion, underCovered } from './lenses.ts';
 import type { Ctx, Provider, Question, Review, SourceType } from './types.ts';
 import type { RawAsked, RawTriage } from './human.ts';
@@ -54,9 +55,30 @@ export function createMockProvider(): Provider {
   };
 
   return {
+    // only a "who is / what is" task gets a first look here, so the scripted runs of the other tests keep their shape
+    async firstLook(ctx) {
+      const subject = subjectOf(ctx.task);
+      if (!subject || !firstLookEnabled()) return null;
+      ctx.status('editor', 'Taking a first look at what the web has');
+      await pause(ctx);
+      const queries = firstLookQueries(ctx.task);
+      return mergeFirstLook(queries, [[
+        { title: `${subject} - profile`, url: 'https://example.org/people/subject', snippet: `${subject} works as a designer in a small studio.` },
+        { title: `${subject} (another one)`, url: 'https://example.net/other', snippet: `A different ${subject}, a football coach.` },
+      ]]);
+    },
+
     async plan(ctx) {
       ctx.status('editor', 'Splitting the task into questions');
       await pause(ctx);
+      const subject = subjectOf(ctx.task);
+      if (subject) {
+        ctx.kind = 'lookup';
+        return [
+          { text: `Who is ${subject}, and what do their own pages say about them?`, lens: 'practice' },
+          { text: `Which different people called ${subject} do public pages show, and what tells them apart?`, lens: 'practice' },
+        ];
+      }
       const t = short(ctx.task);
       const asks: Record<string, string> = {
         practice: `Which leading organisations and named practitioners already work on "${t}", and what do they publish about it?`,

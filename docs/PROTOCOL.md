@@ -179,6 +179,30 @@ Rules, all enforced by the engine (not only requested from the model):
   source or the main claim; an extraction with a generic title or a title nearly
   identical to an existing note is redone once, and skipped if it is still a duplicate.
 
+## The first look and the kind of task
+
+Before the first questions to the requester and before the plan, the editor searches for the task as it was written
+(`Provider.firstLook`, `src/engine/firstlook.ts`): the whole task when it has at most 200 characters, else its first
+sentence; for "who is / what is" tasks the bare subject is searched as well. At most 2 searches, 8 results kept (titles
+and snippets). The results go into the prompts of the first questions and of the plan, the feed shows them, and the
+scout that researches first gets them as candidate pages. `LRA_FIRST_LOOK=0` turns it off. A long task with no short
+first sentence has no first look.
+
+The plan replies `{"kind": "lookup" | "research", "questions": [...]}`. `lookup` (one named thing to identify, task of
+at most 300 characters) is stored as `run.kind` and changes the run:
+
+- 1 to 3 questions about the subject; no question per lens, no templated lens questions, in later rounds either;
+- query calls get lookup rules instead of the lens angle, years the task does not name are removed, and the extra
+  sources (arXiv, OpenAlex, HN) are not asked;
+- the judge does not score breadth, and the acceptance gate needs only a report that cites a note (no second round,
+  no minimum of notes or lenses);
+- the outline has at most 3 sections and the writer is told to describe the subject, list namesakes separately and
+  not to write advice on how to research.
+
+Rules for every query, enforced in code: at most one quoted phrase, no search operators. The first query of a question
+is the plain one. A search that returns nothing is asked again in simpler words (without quotes and years, then only
+the words the task or the requester's facts have), at most twice per question. A lead is searched by its name alone.
+
 ## Round structure
 
 Agents act one at a time, except where "Concurrency" below says otherwise (`LRA_PARALLEL=1`: strictly one at a time).

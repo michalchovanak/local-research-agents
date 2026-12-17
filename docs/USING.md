@@ -83,8 +83,14 @@ Each run is one folder in `runs/<id>/` with its events, notes and report.
 
 ## How a run works
 
-1. The editor splits your task into questions across six angles: practice, research, technology,
-   forecast, economics and risks.
+1. The team first searches for your task as you wrote it (the first look) and shows the first
+   results in the feed. The editor's questions to you and the plan come from those results, not
+   from what the model remembers. The editor then splits the task into questions across six angles:
+   practice, research, technology, forecast, economics and risks. A task that asks who or what one
+   named thing is ("Who is ...?", "What is ...?") is a lookup instead: one to three questions about
+   that subject, no six angles, plain searches for the name, and a short report that lists namesakes
+   as separate candidates. For a person or a company you know, say where they work or in which town;
+   the team puts that next to the name when it searches.
 2. The scouts search, read pages and save notes. Each note needs a source and a quote. After its
    questions each scout may ask up to two follow-up questions about something one of its own notes
    revealed, and researches them in the same round.

@@ -4,6 +4,8 @@
 import { filterResults } from './searchfilter.ts';
 import { registrableDomain } from './searchfilter.ts';
 import { LENSES } from './lenses.ts';
+import { SUBJECT_FACTS_RULE } from './firstlook.ts';
+import type { TaskKind } from './firstlook.ts';
 import { wrapUntrusted } from './roles.ts';
 import type { Question } from './types.ts';
 import type { SearchResult } from './tools.ts';
@@ -64,14 +66,21 @@ export function lensAngle(lens: string): string {
   return LENSES.find((l) => l.id === lens)?.queryAngle ?? '';
 }
 
-/** The user message of the scout's query call. Carries the lens-specific angle guidance. */
-export function queryPrompt(o: { task: string; question: Question; n: number; now?: Date; noteTitles?: string[]; leads?: string[]; requester?: string }): string {
+/** The user message of the scout's query call. Carries the lens-specific angle guidance (research) or the lookup rules. */
+export function queryPrompt(o: { task: string; question: Question; n: number; now?: Date; noteTitles?: string[]; leads?: string[]; requester?: string; kind?: TaskKind | null }): string {
   const y = (o.now ?? new Date()).getFullYear();
+  const lookup = o.kind === 'lookup';
   return (
     `Task: ${o.task}\n\n${o.requester ?? ''}Question [${o.question.lens}]: ${o.question.text}\n\n` +
-    (o.requester ? `Use the requester's situation to write queries that fit it (for example a price range or region that matches); it is not something to search for by itself.\n` : '') +
-    `Write ${o.n} web search queries for this question, each from a different angle. Angle guidance for the "${o.question.lens}" lens: ${lensAngle(o.question.lens)}\n` +
-    `Queries are short (at most 12 words). If a year helps, use ${y} or ${y - 1}, never an earlier year.\n` +
+    (o.requester ? SUBJECT_FACTS_RULE : '') +
+    `Write ${o.n} web search queries for this question.\n` +
+    `Query 1 is the PLAIN one: only the main name or keywords of the question, the way a person would first type it. No added words, no year, no quotes.\n` +
+    (lookup
+      ? `This is a lookup of one subject. The other queries are the subject's exact name in quotes, and the name plus ONE detail that the task, the requester or an earlier note gives (employer, town, field, product). ` +
+        `Never add a word that none of them gives: no "interview", "talk", "blog", "register", no year. Write in the language the subject's own pages would use.\n`
+      : `The other queries each take a different angle. Angle guidance for the "${o.question.lens}" lens: ${lensAngle(o.question.lens)}\n` +
+        `A year goes into a query only when the question is about that year or about what is newest; then use ${y} or ${y - 1}, never an earlier year.\n`) +
+    `Queries are short: 2 to 6 words are best, 12 at most. At most one phrase in quotes, and no search operators (site:, OR, minus).\n` +
     (o.noteTitles?.length ? `Notes already in the drawer (look for something different):\n${o.noteTitles.slice(-25).map((t) => `- ${t}`).join('\n')}\n` : '') +
     (o.leads?.length ? `Leads from earlier notes (use them when they fit):\n${o.leads.slice(0, 6).map((l) => `- ${l}`).join('\n')}\n` : '') +
     `Reply with JSON only: {"queries": ["...", "..."]}`

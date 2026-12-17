@@ -20,7 +20,7 @@ export const LENSES: LensDef[] = [
     what: 'what leading organisations and named practitioners or thought leaders in the field actually do and say: case studies, their own essays, talks, interviews, published workflows',
     template: 'Which leading organisations and named practitioners are already doing this, and what do their own case studies, essays, talks or interviews say? Topic: {topic}',
     alt: 'Which named reports, conference talks or interviews describe how specific companies or named experts handle this in practice? Topic: {topic}',
-    queryAngle: 'named agencies and named people in their own words: interviews, essays, newsletters, podcast transcripts, conference talks, agency blog posts. Prefer queries that contain a specific name plus "interview", "essay", "talk" or "newsletter".',
+    queryAngle: 'named agencies and named people in their own words: interviews, essays, newsletters, podcast transcripts, conference talks, agency blog posts. A query may add ONE such word ("interview", "essay", "talk") to a specific name, never several.',
   },
   {
     id: 'research',
@@ -342,6 +342,8 @@ export interface GateInput {
   lensesCovered: string[];
   /** the requester's focus: 'less' lenses are never required (see activeLenses) */
   focus?: Focus | null;
+  /** a lookup needs neither breadth nor a second round: one cited usable note is enough */
+  lookup?: boolean;
 }
 
 /** how many lenses a report must draw on for a high score, and how many of the given ones count (lenses kept brief do not) */
@@ -363,7 +365,13 @@ export interface GateResult {
 export function applyAcceptanceGate(g: GateInput): GateResult {
   let score = g.score;
   const missing = [...g.missing];
-  if (score >= DONE_SCORE) {
+  if (score >= DONE_SCORE && g.lookup) {
+    const cited = new Set([...g.report.matchAll(/\[(n\d{3,})\]/gi)].map((m) => m[1].toLowerCase())).size;
+    if (usableCount(g.notes) >= 1 && cited < 1) {
+      score = DONE_SCORE - 1;
+      missing.push('The report cites no note');
+    }
+  } else if (score >= DONE_SCORE) {
     const reasons: string[] = [];
     if (g.round < MIN_ROUND_FOR_DONE) reasons.push(`Round ${g.round}: at least ${MIN_ROUND_FOR_DONE} rounds are needed`);
     const usable = usableCount(g.notes);

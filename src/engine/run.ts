@@ -25,6 +25,8 @@ import { localServer, localServerManaged, notRunningMessage } from './local-serv
 import { PROVIDERS, isCloud, resolveKey } from './providers.ts';
 import { addNote, createRun, getRun, listNotes, readNote, readRunState, readSectionCache, reviveRun, seedFromRun, setVerdict, writeReport, writeRunState, writeSectionCache } from './store.ts';
 import type { RunHandle, RunStage, RunState } from './store.ts';
+import { LOOKUP_MAX_QUESTIONS, firstLookSummary } from './firstlook.ts';
+import type { FirstLook, TaskKind } from './firstlook.ts';
 import { HUMAN_ID, humanName, intakeWaitDefault } from './human.ts';
 import type { HumanView } from './human.ts';
 import { askHumanQuestions, emitCarried, emitContext, humanIntake, injectResearch, lastJudgeMissing, triageInputs } from './humanflow.ts';
@@ -43,6 +45,8 @@ class RunCtx implements Ctx {
   /** web searches of the current round: how many ran and how many the search engines blocked (see searchOutage) */
   searches = { total: 0, blocked: 0 };
   docs: DocSet | null = null;
+  firstLook: FirstLook | null = null;
+  kind?: TaskKind;
   /** set by the round loop: a scout reports each question it has finished, for the checkpoint */
   onQuestionDone?: (agent: string, q: Question) => void;
   /** aborted when one lane of concurrent work fails, so its siblings stop at their next call (and in-flight requests end) */
@@ -224,6 +228,8 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
     asked.push(...saved.asked);
     threads = saved.threads;
     ctx.gaps.restore(saved.gaps);
+    ctx.firstLook = saved.firstLook ?? null;
+    ctx.kind = saved.kind ?? h.run.kind;
   }
   const STAGES: RunStage[] = ['plan', 'scout', 'review', 'write'];
   for (let n = saved ? saved.n : 1; n <= h.run.maxRounds; n++) {
@@ -238,7 +244,7 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
     doneQs = from === 'scout' ? { ...(saved?.done ?? {}) } : {};
     toldSummaries = from === 'scout' ? { ...(saved?.summaries ?? {}) } : {};
     const save = (stage: RunStage, at = n) => {
-      const s: RunState = { version: 1, n: at, stage, intakeAsked, questions, missing, asked: [...asked], threads, gaps: ctx.gaps.toJSON(), done: doneQs, summaries: toldSummaries, searches: ctx.searches, startedMs: h.startMs };
+      const s: RunState = { version: 1, n: at, stage, intakeAsked, firstLook: ctx.firstLook, ...(ctx.kind ? { kind: ctx.kind } : {}), questions, missing, asked: [...asked], threads, gaps: ctx.gaps.toJSON(), done: doneQs, summaries: toldSummaries, searches: ctx.searches, startedMs: h.startMs };
       writeRunState(h, s);
     };
     ctx.checkpoint();
@@ -247,6 +253,12 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
     save('plan');
     // 0. the human: intake questions (first round of a new run), the requester's comments, a question for later rounds
     ctx.move('editor', 'board');
+    // the task is searched as it was written before anybody plans or asks: the plan and the first questions come from what the web shows
+    if (n === 1 && !continued && !intakeAsked && !ctx.firstLook && p.firstLook) {
+      ctx.firstLook = await p.firstLook(ctx);
+      if (ctx.firstLook) ctx.say('editor', firstLookSummary(ctx.firstLook));
+      save('plan');
+    }
     if (n === 1 && !continued && !intakeAsked) await humanIntake(h, ctx, p, () => { intakeAsked = true; save('plan'); });
     await triageInputs(h, ctx, p, { at: 'planning', roundsLeft });
     if (n > 1 || continued) await askHumanQuestions(h, ctx, p, 'round', { missing });
@@ -256,15 +268,27 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
     if (n === 1 && !continued) {
       ctx.status('editor', 'Splitting the task into questions');
       const raw = await p.plan(ctx);
-      questions = shapeByFocus(ensureLensCoverage(raw.map((q) => ({ text: q.text, lens: q.lens })), ctx.task, activeLenses(focus)), focus, ctx.task, true);
+      if (ctx.kind === 'lookup') {
+        // one named thing to identify: a few questions about it, and no question per lens
+        h.run.kind = 'lookup';
+        h.saveRun();
+        questions = raw.slice(0, LOOKUP_MAX_QUESTIONS).map((q) => ({ text: q.text, lens: q.lens || 'practice' }));
+        ctx.say('editor', 'This is a lookup of one subject, so I keep to a few questions about it and skip the usual six angles.');
+      } else questions = shapeByFocus(ensureLensCoverage(raw.map((q) => ({ text: q.text, lens: q.lens })), ctx.task, activeLenses(focus)), focus, ctx.task, true);
     } else {
       ctx.status('editor', 'Planning the next questions');
       const coverage = coverageOf(ctx.notes());
       const none = uncoveredLenses(ctx.notes(), focus);
       const raw = await p.next(ctx, { missing, coverage, previous: questions, uncovered: none, ...(threads.length ? { threads } : {}) });
-      const next = finalizeNext(raw.map((q) => ({ text: q.text, lens: q.lens })), { missing, coverage, focus }, ctx.task);
-      // lenses without a single kept note: never ask the same question again
-      questions = shapeByFocus(rephraseForUncovered(next, questions, none, ctx.task), focus, ctx.task, false);
+      if (ctx.kind === 'lookup') {
+        const pool = raw.length ? raw : missing.filter((m) => !isGateReason(m)).map((m) => ({ text: m, lens: '' }));
+        questions = pool.filter((q) => !asked.includes(q.text)).slice(0, LOOKUP_MAX_QUESTIONS).map((q) => ({ text: q.text, lens: q.lens || 'practice' }));
+        if (!questions.length) questions = [{ text: ctx.task, lens: 'practice' }];
+      } else {
+        const next = finalizeNext(raw.map((q) => ({ text: q.text, lens: q.lens })), { missing, coverage, focus }, ctx.task);
+        // lenses without a single kept note: never ask the same question again
+        questions = shapeByFocus(rephraseForUncovered(next, questions, none, ctx.task), focus, ctx.task, false);
+      }
     }
     // the requester's own research questions ("verify", "question"): at most 3 a round, they are never cut by the cap
     questions = injectResearch(questions, h.human.takeResearch(3));
@@ -368,7 +392,7 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
     const hv = ctx.human();
     const validIds = new Set([...ctx.notes().map((x) => x.noteId), ...hv.facts.map((f) => f.id)]);
     const env: ComposeEnv = { ctx, p, round, cache, saveCache: () => writeSectionCache(h, cache), facts: hv.facts };
-    const outlineInput = { missing: ctx.gaps.filterOpen(missing).filter((m) => !isGateReason(m)), uncovered: uncoveredLenses(ctx.notes(), focus), assumptions: hv.assumptions.map((a) => a.assumption), gaveUp: ctx.gaps.gaveUp() };
+    const outlineInput = { missing: ctx.gaps.filterOpen(missing).filter((m) => !isGateReason(m)), uncovered: ctx.kind === 'lookup' ? [] : uncoveredLenses(ctx.notes(), focus), assumptions: hv.assumptions.map((a) => a.assumption), gaveUp: ctx.gaps.gaveUp() };
     const doc = await buildDraft(env, usable, outlineInput);
     let dedupShown = 0;
     const showDedup = (stage: 'draft' | 'moderated' | 'revised', d: DedupResult | undefined) => {
@@ -449,7 +473,7 @@ async function loop(ctx: RunCtx, p: Provider, resumed = false): Promise<FinishRe
     ctx.status('judge', 'Judging the report');
     const verdict = await p.judge(ctx, stripSources(text), questions);
     const judged = ctx.gaps.update([...verdict.missing]); // items given up in earlier rounds are dropped, rewordings keep their strikes
-    const gate = applyAcceptanceGate({ score: verdict.score, missing: judged, round, notes: ctx.notes(), report: stripSources(text), lensesCovered: verdict.lensesCovered, focus });
+    const gate = applyAcceptanceGate({ score: verdict.score, missing: judged, round, notes: ctx.notes(), report: stripSources(text), lensesCovered: verdict.lensesCovered, focus, lookup: ctx.kind === 'lookup' });
     verdict.score = gate.score;
     verdict.missing = gate.missing;
     let done = gate.done;
