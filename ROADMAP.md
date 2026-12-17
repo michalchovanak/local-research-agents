@@ -20,3 +20,7 @@ question takes minutes, so this is days of model time. If you run it on your mac
 
 - **Ollama and llama.cpp on a real machine.** The connected-server path was tested against LM Studio and one other OpenAI-compatible server. Ollama and llama.cpp use the same API but nobody has run them with this app yet.
 - **Continuing a finished report, on a real model.** Questions before a run, answers, skips and comments during a run were run on a local Qwen model; "continue this report" was only run with the mock provider.
+- **The language of the report, on a real model.** Slovak, Czech and German headings were checked with the mock provider and a stand-in model, not in a full run on a local model.
+- **Lookups.** "Who is ...?" was run once on a local Qwen model with a well-known name: the name was searched plainly, the editor asked which namesake was meant, and the report described the right person. That run ended on its time limit in the second round; a lookup should stop sooner. Private people with little public trace are not measured.
+- **Large research after the first look.** Open research now also starts with a search of the task as written and follows the new query rules; no full run has been made since.
+- **Pause and resume, the queue and Brave Search with a real key** have automated tests only.
