@@ -3,8 +3,8 @@
 **A research team that runs on your own computer and keeps you in the process.**
 
 You give it a question. Six agents, all played by one local model, search the web, save notes
-with sources and write a cited report. Along the way they ask you what they cannot know, and you
-can check and correct their work while it happens.
+with sources and write a cited report in the language you asked in. Along the way they ask you
+what they cannot know, and you can check and correct their work while it happens.
 
 By default it is free and needs no API key. The model, your task and your notes stay on your
 machine; only search queries and page requests go to the web.
@@ -24,7 +24,9 @@ quite ask. This one involves you more instead:
 
 - **Before the run** you add your context. The team treats it as fact and marks it in the report.
   You can also point it at a folder of your own PDFs and notes; it quotes them like any source.
-- **At the start** the editor asks a few questions whose answers would change the result.
+- **At the start** the team searches for your task as you wrote it and shows you the first
+  results. Then the editor asks a few questions whose answers would change the result, for
+  example which of two people with the same name you mean.
 - **During the run** you can mark any note as wrong, important or worth following up.
 - **Any time** you can pause a run and resume it later from the same step. A run cut off by a crash
   or by closing the app is paused, not lost.
@@ -66,14 +68,16 @@ any other server with an OpenAI-compatible API work too: see
    tool suggests one that fits your Mac's memory and can download it for you.
 5. Go to **New research**, type your task, add your context and press **Start**.
 
-A thorough run takes from 40 to 90 minutes on an M5 Pro with 64 GB. Start it, answer its
-questions and do something else.
+You choose the depth (2, 4 or 8 rounds) and the result: a full report, a one-page summary or a
+comparison table. A thorough run takes from 40 to 90 minutes on an M5 Pro with 64 GB. Start it,
+answer its questions and do something else. Tasks you add while one is running wait in a queue
+and start by themselves.
 
 Search works out of the box through DuckDuckGo. For regular or long research, a local SearXNG
 container is steadier; with Docker or OrbStack running it is one command, `npm run searxng`
 ([details](docs/SETUP.md#search-with-searxng-optional)). Brave Search works with your own API
-key, and when one engine is blocked the search goes to the next one you have set up. Cloud models with your own key are in
-[docs/SETUP.md](docs/SETUP.md).
+key, and when one engine is blocked the search goes to the next one you have set up. Cloud
+models with your own key are in [docs/SETUP.md](docs/SETUP.md).
 
 ### Other model servers
 
@@ -112,7 +116,12 @@ signed, so the first launch needs right-click, Open, Open. More in
 
 ## What you get
 
-- **A cited report**, with a section on what the team could not find out.
+- **A cited report**, with a section on what the team could not find out. Its headings follow
+  the language of your task (English, Slovak, Czech and German; other languages keep a few fixed
+  words in English).
+- **A short answer to a short question.** "Who is ...?" or "What is ...?" is treated as a lookup:
+  a few questions about that one subject, plain searches for its name, and people with the same
+  name listed apart.
 - **The drawer**: every note the scouts saved, with its source, a quote and the skeptic's verdict.
 - **A work log**: who searched for what, which pages were read, what was kept and why.
 - **The office**: a live pixel-art view of the team at work. Any finished run can be replayed.
@@ -129,6 +138,12 @@ every note, an **editor** writes the report from the notes, a **reader** flags t
 explaining and a **judge** scores the result. Below 8 out of 10, the team goes another round after
 the gaps.
 
+A run starts with a first look: the task goes to the search engine as you wrote it, and the plan
+is made from those results, not from what the model remembers. Open research is then split into
+questions across six angles: what others do, studies, new technology, forecasts, costs and risks.
+Each question is searched plainly first and more narrowly after that, and a search that finds
+nothing is asked again in simpler words.
+
 More in [docs/USING.md](docs/USING.md#how-a-run-works).
 
 ## Limits
@@ -138,12 +153,17 @@ More in [docs/USING.md](docs/USING.md#how-a-run-works).
   check every claim, and it uses what you know.
 - **Treat the report as a draft.** A local model can misread a page or be misled by it. The notes
   and sources are there so you can check.
-- **Search can be blocked.** Public search engines limit busy research. When that happens the run
-  stops and says so.
+- **Search can be blocked.** Public search engines limit busy research. The search then goes to
+  the next engine you have set up; when every one is blocked, the run stops and says so.
+- **Finding a private person is hard.** The team sees only what public search engines return.
+  For someone with a common name, tell it where they work or in which town.
 - **Still early.** It has been run on macOS with two models, through LM Studio and Splash. Ollama,
   llama.cpp and other OpenAI-compatible servers use the same code path and are covered by
   automated tests against a stand-in server, but have not been run for a full research yet.
-  Linux, Windows and other models are untested. Reports from your setup are welcome.
+  Linux, Windows and other models are untested. The newest parts (the first look, lookups, the
+  language of the report, the queue, pause and resume) have automated tests and few real runs
+  behind them; [ROADMAP.md](ROADMAP.md) lists what is not verified. Reports from your setup are
+  welcome.
 
 ## Privacy and safety
 
@@ -162,7 +182,7 @@ More in [docs/USING.md](docs/USING.md#how-a-run-works).
 - [Setup](docs/SETUP.md): requirements, choosing a model, the macOS app, search, cloud models, configuration
 - [Using the app](docs/USING.md): starting a run, working with the team, settings, your notes
 - [Protocol](docs/PROTOCOL.md): the event log, the HTTP contract and every configuration variable
-- [Evaluation](docs/EVAL.md): how runs are scored and compared
+- [Evaluation](docs/EVAL.md): how runs are scored and compared, and accuracy on questions with known answers
 - [Roadmap](ROADMAP.md): what is planned and what is not verified yet
 
 ## Contributing
